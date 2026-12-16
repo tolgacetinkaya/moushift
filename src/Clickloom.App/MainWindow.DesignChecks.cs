@@ -34,9 +34,73 @@ public partial class MainWindow
             EnterInteractivePreview();
             StatusText.Text = "Sample devices · edits save in the preview only";
         }
+        if (args.Contains("--verify-circles")) VerifyLibraryFlow();
+        if (args.Contains("--show-circles"))
+        {
+            CirclesNav_Click(this, new RoutedEventArgs());
+            LibraryList.SelectedItem = LibraryList.Items.OfType<LibraryEntry>().First(r => r.Preset?.Kind == CircleTemplate.Word);
+        }
         if (args.Contains("--show-profiles")) ProfilesNav_Click(this, new RoutedEventArgs());
         if (args.Contains("--show-settings")) AppearanceNav_Click(this, new RoutedEventArgs());
         if (args.Contains("--connection-details")) ConnectionDetails.IsExpanded = true;
+    }
+
+    private void VerifyLibraryFlow()
+    {
+        if (!_previewOnly || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLICKLOOM_DATA_DIR")))
+            throw new InvalidOperationException("Circle library checks require isolated fixture profiles.");
+        var baseline = _settings.DeepClone();
+        try
+        {
+            CirclesNav_Click(this, new RoutedEventArgs());
+            var source = LibraryList.Items.OfType<LibraryEntry>().First(r => r.ProfileId != null && r.MouseKey == "preview:corsair");
+            var before = _settings.Profiles.Single(p => p.Id == source.ProfileId);
+            string assignments = System.Text.Json.JsonSerializer.Serialize(before.Bindings);
+            LibraryList.SelectedItem = source;
+            SaveLibraryTemplate(source, "Library fixture " + Guid.NewGuid().ToString("N")[..6]);
+            var saved = LibrarySelection ?? throw new InvalidOperationException("Template selection was lost.");
+            var targets = _libraryMice.Where(m => m.Key.StartsWith("preview:")).Take(2).ToArray();
+            if (!saved.TemplateId.HasValue || targets.Length != 2 || LibraryApply.IsEnabled)
+                throw new InvalidOperationException("A saved template or explicit mouse selection is missing.");
+            foreach (var check in LibraryTargets.Children.OfType<CheckBox>().Where(c => targets.Contains((LibraryMouse)c.Tag)))
+                check.IsChecked = true;
+            if (!LibraryApply.IsEnabled) throw new InvalidOperationException("Target mice could not be selected.");
+            ApplyLibraryTemplate(saved, targets, null);
+            var loaded = _store.Load().Settings;
+            if (loaded.Profiles.Count(p => p.CircleTemplateId == saved.TemplateId) != 2 ||
+                System.Text.Json.JsonSerializer.Serialize(loaded.Profiles.Single(p => p.Id == source.ProfileId).Bindings) != assignments)
+                throw new InvalidOperationException("Template persistence or button isolation failed.");
+            EditLibrary_Click(this, new RoutedEventArgs());
+            if (_circleEditor?.EditingTemplateId != saved.TemplateId || !TryCloseCircleEditor() || CirclesPage.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Template editor navigation failed.");
+            foreach (var preset in BuiltInPresets.Where(p => p.Executable is not null))
+            {
+                var row = LibraryList.Items.OfType<LibraryEntry>().Single(r => r.Preset == preset);
+                LibraryList.SelectedItem = row;
+                string path = Path.Combine(Path.GetTempPath(), preset.Title, preset.Executable!);
+                if (!PresetsForApplication(path).Contains(preset))
+                    throw new InvalidOperationException("The application picker did not offer " + preset.Title);
+                if (preset.Kind == CircleTemplate.Teams)
+                {
+                    _libraryAppPath = @"C:\Other\firefox.exe";
+                    foreach (var check in LibraryTargets.Children.OfType<CheckBox>()) check.IsChecked = true;
+                    UpdateLibraryApplyState();
+                    if (LibraryApply.IsEnabled) throw new InvalidOperationException("The meeting preset accepted another application.");
+                    var unchanged = _settings;
+                    ApplyLibraryTemplate(row, targets, _libraryAppPath);
+                    if (!ReferenceEquals(_settings, unchanged)) throw new InvalidOperationException("A mismatched preset changed saved settings.");
+                }
+                ApplyLibraryTemplate(row, targets, path);
+                if (_settings.Profiles.Count(p => p.ApplicationPath == path && targets.Any(m => m.Key == p.DeviceKey)) != 2)
+                    throw new InvalidOperationException("Application template was not scoped to both selected mice.");
+            }
+            Console.WriteLine("PASS central Circles: select, save template, apply to two mice, reload, open editor, preserve buttons and scope application profiles.");
+        }
+        finally
+        {
+            if (!CommitSettings(baseline, "Ready")) throw new InvalidOperationException("Could not restore the fixture.");
+            RefreshCircleLibrary();
+        }
     }
 
     internal void PrepareDesignButtonEditor()

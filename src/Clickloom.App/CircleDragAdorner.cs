@@ -31,7 +31,7 @@ internal sealed class CircleDragAdorner : Adorner, IDisposable
         IsHitTestVisible = false; Focusable = false;
         var content = new DockPanel();
         var symbol = new Border { Width = 40, Height = 40, CornerRadius = new(8), Background = ThemeManager.Brush("RingSelection"), Margin = new(0, 0, 12, 0),
-            Child = new TextBlock { Text = icon, FontFamily = new("Segoe Fluent Icons"), FontSize = 21, Foreground = ThemeManager.Brush("Accent"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            Child = CircleVisuals.IconVisual(icon, 21, ThemeManager.Brush("Accent")), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(symbol);
         _badge = new TextBlock { Width = 22, FontSize = 19, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(_badge, Dock.Right); content.Children.Add(_badge);

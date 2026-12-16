@@ -93,6 +93,8 @@ public partial class MainWindow
             if (_circleEditor is not null) _editingSavedProfile = true;
             else { _selectedDevice = null; ShowPage("devices"); }
         }
+        if (CirclesPage.Visibility == Visibility.Visible && LibraryPicker.Visibility != Visibility.Visible && !_libraryMice.SequenceEqual(LibraryMice()))
+            RefreshLibraryInventory();
         AdditionalDevicesList.ItemsSource = _additionalDevices;
         ReceiverConnectionsList.ItemsSource = _deviceCards;
         AdditionalDevicesSection.Visibility = _additionalDevices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -119,7 +119,9 @@ public partial class MainWindow
     private void Theme_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || ThemeCombo.SelectedValue is not string id) return;
-        try { ThemeManager.Apply(id, !_previewOnly); UpdateCallouts(); CloseRingVisual(); }
+        try { ThemeManager.Apply(id, !_previewOnly);
+            if (CirclesPage.Visibility == Visibility.Visible && LibrarySelection is { } row) LibraryPreview.SetSlots(row.Slots, ThemeManager.CirclePaletteFor(row.MouseKey));
+            UpdateCallouts(); CloseRingVisual(); }
         catch (Exception error) { StatusText.Text = "Could not save appearance: " + error.Message; }
     }
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

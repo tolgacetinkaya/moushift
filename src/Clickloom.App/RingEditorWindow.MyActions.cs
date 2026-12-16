@@ -111,5 +111,6 @@ public sealed partial class RingEditorWindow
         target.MyActions = _draft.MyActions?.Select(action => action.DeepClone()).ToList();
         var actions = MyActionMap();
         foreach (var profile in target.Profiles) CustomCircleAction.UpdatePlacements(profile.RingSlots, actions, _deletedMyActions);
+        foreach (var template in target.CircleTemplates) CustomCircleAction.UpdatePlacements(template.RingSlots, actions, _deletedMyActions);
     }
 }

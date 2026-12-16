@@ -11,7 +11,8 @@ A Windows mouse configuration workspace with per-connection profiles, an editabl
 - Side-by-side mouse gallery. Select any card to open that mouse alone in the center with its resizable settings inspector on the right. Navigation collapses to icons; profiles stay independent per mouse/application.
 - Battery badges on the gallery and selected mouse, when Windows exposes a percentage. Missing readings stay explicitly unavailable; no proprietary receiver protocol is used.
 - Click Circle in the main workspace: an animated overlay with a searchable, draggable action library, folders, shortcut parameters and undo/redo.
-- Application-specific Circles: select a mouse, open **Edit Circle → + App-specific Circle**, then search installed apps. New Circles copy that mouse's fallback; saved profiles stay independent. See [Application Circles](docs/APPLICATION_CIRCLES.md) for discovery and foreground-matching limits.
+- **Circles** in the top bar shows layouts for every saved mouse. Save a layout as a personal template or apply a built-in app layout to selected mice. Chrome, Edge, Firefox, Brave, Opera and Opera GX include browser-specific commands and an optional library of site shortcuts.
+- Application-specific Circles: select a mouse, open **Customize Circle → Add Profile → Application Profile**, then search installed apps. Choose an app template, a blank Circle, or a copy of this mouse's general layout. See [Application Circles](docs/APPLICATION_CIRCLES.md) for discovery and foreground-matching limits.
 - Generic HID descriptor discovery without a manufacturer/model allowlist or vendor commands.
 - Light (silver / green) and dark (charcoal / neon mint) themes, switchable from the title bar or Settings.
 - Atomic local settings writes with a last-good backup.

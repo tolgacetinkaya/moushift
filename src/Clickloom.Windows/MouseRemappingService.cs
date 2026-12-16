@@ -33,6 +33,7 @@ public sealed partial class MouseRemappingService : IDisposable
     private AppSettings _settings = AppSettings.CreateDefault();
     private RoutingSnapshot _snapshot = new("Global", new(), false, 0, 0);
     private Thread? _hookThread, _workerThread;
+    private int _officeCommandPending, _browserPanelPending;
     private Timer? _foregroundTimer;
     private nint _hook, _keyboardHook;
     private uint _hookThreadId;
@@ -159,6 +160,30 @@ public sealed partial class MouseRemappingService : IDisposable
             NotifyRingDismissed();
         }
     }
+    private bool RunOfficeCommand(string command, RingRequest request)
+    {
+        // A busy Office process must never delay mouse releases or build a backlog of commands.
+        if (Interlocked.CompareExchange(ref _officeCommandPending, 1, 0) != 0)
+        {
+            Volatile.Write(ref _inputStatus, "Office is still handling the previous action.");
+            return false;
+        }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var result = NativeOfficeCommands.Execute(command, request.TargetWindow, () =>
+                    !_stopping && RingActionSelection.CanDispatch(request, _dispatchState.Current, _enabled, NativeMethods.GetForegroundWindow()));
+                Volatile.Write(ref _inputStatus, result);
+            }
+            catch (Exception error)
+            {
+                Volatile.Write(ref _inputStatus, "Office action unavailable: " + error.Message);
+            }
+            finally { Volatile.Write(ref _officeCommandPending, 0); }
+        });
+        return true;
+    }
     private void NotifyRingDismissed() => ThreadPool.QueueUserWorkItem(_ => { try { RingDismissed?.Invoke(this, EventArgs.Empty); } catch { } });
     public bool ChooseRingAction(Guid requestId, int index)
         => InvokeRingAction(requestId, new RingInvocation(new[] { index }));
@@ -176,7 +201,10 @@ public sealed partial class MouseRemappingService : IDisposable
             NotifyRingDismissed();
         }
         else if (!IsCurrentRing(request.Id)) return false;
-        var sequence = close ? RingNavigation.Resolve(request.Slots, invocation.Path)?.Sequence : null;
+        var slot = close ? RingNavigation.Resolve(request.Slots, invocation.Path) : null;
+        if (slot is not null && CircleLayoutTransfer.NativeOfficeCommand(slot) is { } command)
+            return RunOfficeCommand(command, request);
+        var sequence = slot?.Sequence;
         if (sequence is not null)
             return Enqueue(new(action.DeepClone(), false, false, Interlocked.Increment(ref _token), stamp.EnableEpoch,
                 stamp.RoutingGeneration, request.TargetWindow, Sequence: sequence.Select(step => step.DeepClone()).ToArray()));
@@ -789,6 +817,9 @@ public sealed partial class MouseRemappingService : IDisposable
                 break;
             case ActionKind.Shortcut: SendShortcut(action); break;
             case ActionKind.Text: SendText(action.Text ?? ""); break;
+            case ActionKind.OpenBrowserSite:
+                OpenBrowserSite(work);
+                break;
             case ActionKind.OpenResource:
                 if (!SettingsValidator.IsOpenResource(action.ApplicationPath)) throw new InvalidOperationException("Unsupported resource address.");
                 Process.Start(new ProcessStartInfo(action.ApplicationPath) { UseShellExecute = true });
@@ -819,6 +850,74 @@ public sealed partial class MouseRemappingService : IDisposable
                 else SendMouse(action.MouseOutput, false);
                 break;
         }
+    }
+
+    private void OpenBrowserSite(Work work)
+    {
+        var snapshot = Volatile.Read(ref _snapshot);
+        bool TargetActive() => !_stopping
+            && InputDispatchState.CanExecute(new(work.Epoch, work.RoutingGeneration), _dispatchState.Current, _enabled, false)
+            && NativeMethods.GetForegroundWindow() == work.ForegroundWindow;
+        if (snapshot.Generation != work.RoutingGeneration || snapshot.ForegroundWindow != work.ForegroundWindow
+            || BrowserCircles.Identify(snapshot.ApplicationPath) is not { } browser
+            || !BrowserCircles.CanOpen(browser, work.Action.ApplicationPath) || !TargetActive())
+        {
+            Volatile.Write(ref _inputStatus, "Open this action in its browser.");
+            return;
+        }
+
+        if (work.Action.ApplicationPath is BrowserCircles.GXControl or BrowserCircles.BraveShields)
+        {
+            if (Interlocked.CompareExchange(ref _browserPanelPending, 1, 0) != 0) return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var result = browser == CircleTemplate.Brave ? BrowserPanels.OpenBraveShields(work.ForegroundWindow, TargetActive)
+                        : BrowserPanels.OpenGXControl(work.ForegroundWindow, TargetActive);
+                    Volatile.Write(ref _inputStatus, result);
+                }
+                catch (Exception error) { Volatile.Write(ref _inputStatus, "Browser panel unavailable: " + error.Message); }
+                finally { Volatile.Write(ref _browserPanelPending, 0); }
+            });
+            return;
+        }
+
+        // Opera only accepts its shortcut-settings address from inside the browser.
+        if (work.Action.ApplicationPath == BrowserCircles.OperaShortcuts)
+        {
+            SendShortcut(new() { Modifiers = KeyModifiers.Control, KeyCode = 'T' });
+            Thread.Sleep(100);
+            if (!TargetActive()) return;
+            SendShortcut(new() { Modifiers = KeyModifiers.Control, KeyCode = 'L' });
+            if (!TargetActive()) return;
+            SendText(BrowserCircles.OperaShortcuts);
+            if (TargetActive()) SendShortcut(new() { KeyCode = 0x0D });
+            return;
+        }
+
+        var launch = BrowserLaunch(snapshot.ApplicationPath, work.Action.ApplicationPath);
+        if (launch is null || !TargetActive()) return;
+        try
+        {
+            using var process = Process.Start(launch);
+            Volatile.Write(ref _inputStatus, "Page requested from the active browser.");
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Volatile.Write(ref _inputStatus, "The browser could not open this page: " + error.Message);
+        }
+    }
+
+    internal static ProcessStartInfo? BrowserLaunch(string? executable, string url)
+    {
+        if (executable is null || !Path.IsPathFullyQualified(executable) || BrowserCircles.Identify(executable) is not { } browser
+            || !BrowserCircles.IsSite(url)) return null;
+
+        var launch = new ProcessStartInfo(executable) { UseShellExecute = false };
+        if (browser == CircleTemplate.Firefox) launch.ArgumentList.Add("-new-tab");
+        launch.ArgumentList.Add(url);
+        return launch;
     }
 
     private void ReleaseToken(long token)

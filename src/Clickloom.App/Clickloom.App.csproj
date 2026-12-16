@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets/*.png" />
+    <Resource Include="Assets/Sites/*.png" />
     <ProjectReference Include="../Clickloom.Core/Clickloom.Core.csproj" />
     <ProjectReference Include="../Clickloom.Windows/Clickloom.Windows.csproj" />
     <Using Remove="System.Windows.Forms" />

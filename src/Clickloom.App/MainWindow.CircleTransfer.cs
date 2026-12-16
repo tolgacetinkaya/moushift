@@ -21,12 +21,11 @@ public partial class MainWindow
     private void ApplyCircleTemplate_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedCircleLayoutProfile() is not { } profile
-            || CircleTemplateList.SelectedItem is not ComboBoxItem { Tag: string templateId, Content: string name }
-            || !Enum.TryParse<CircleTemplate>(templateId, out var template)) return;
+            || CircleTemplateList.SelectedItem is not CirclePreset preset) return;
 
-        var slots = CircleLayoutTransfer.CreateTemplate(template);
-        if (ConfirmCircleReplacement(profile, $"Apply the {name} template?", slots, null, "Apply template"))
-            ReplaceCircleLayout(profile.Id, slots, name + " template applied.");
+        var slots = CircleLayoutTransfer.CreateTemplate(preset.Kind);
+        if (ConfirmCircleReplacement(profile, $"Apply the {preset.Title} template?", slots, null, "Apply template"))
+            ReplaceCircleLayout(profile.Id, slots, preset.Title + " template applied.");
     }
 
     private void ExportCircleLayout_Click(object sender, RoutedEventArgs e)
@@ -80,41 +79,44 @@ public partial class MainWindow
     private void ImportCircleLayout_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedCircleLayoutProfile() is not { } profile) return;
+        var layout = PickCircleLayout(this);
+        if (layout is null) return;
+
+        string? note = ImportOmissions(layout);
+        if (ConfirmCircleReplacement(profile, "Import this Circle layout?", layout.Slots, note, "Import layout"))
+            ReplaceCircleLayout(profile.Id, layout.Slots, "Circle layout imported.");
+    }
+
+    internal static PortableCircleLayout? PickCircleLayout(Window owner)
+    {
         var dialog = new OpenFileDialog
         {
             Title = "Import Circle layout", Filter = CircleLayoutFilter, DefaultExt = CircleLayoutExtension,
             CheckFileExists = true
         };
-        if (dialog.ShowDialog(this) != true) return;
-
-        PortableCircleLayout layout;
+        if (dialog.ShowDialog(owner) != true) return null;
         try
         {
-            using var input = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
-            layout = CircleLayoutTransfer.Read(input);
+            using var input = File.OpenRead(dialog.FileName);
+            return CircleLayoutTransfer.Read(input);
         }
-        catch (JsonException)
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            ShowCircleLayoutError("Could not import Circle", "The selected file is not a supported Circle layout.");
-            return;
+            string message = error is JsonException ? "The selected file is not a supported Circle layout." : error.Message;
+            System.Windows.MessageBox.Show(owner, message, "Could not import Circle", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            ShowCircleLayoutError("Could not import Circle", error.Message);
-            return;
-        }
-
-        string? note = layout.OmittedActions == 0 ? null
-            : OmittedCircleActionsMessage(layout.OmittedActions) + " Those positions will be empty.";
-        if (ConfirmCircleReplacement(profile, "Import this Circle layout?", layout.Slots, note, "Import layout"))
-            ReplaceCircleLayout(profile.Id, layout.Slots, "Circle layout imported.");
     }
+
+    internal static string? ImportOmissions(PortableCircleLayout layout) => layout.OmittedActions == 0 ? null
+        : OmittedCircleActionsMessage(layout.OmittedActions) + " Those positions will be empty.";
 
     private bool ConfirmCircleReplacement(MappingProfile profile, string heading, IReadOnlyList<RingSlot> slots, string? note, string accept)
     {
         string deviceName = profile.DeviceName ?? "Selected mouse";
         string profileName = profile.ApplicationPath is null ? "All applications" : profile.Name;
         string explanation = $"{deviceName} · {profileName}\n\nThis replaces the saved Circle layout for this profile only.";
+        if (profile.CircleTemplateId is not null) explanation += " It will become independent of its saved template.";
         string positions = string.Join(" · ", slots.Select(slot => slot.Kind switch
         {
             RingSlotKind.Folder => $"{slot.Name} ({slot.Children.Count} positions)",
@@ -137,7 +139,9 @@ public partial class MainWindow
         }
 
         var next = _settings.DeepClone();
-        next.Profiles.Single(profile => profile.Id == profileId).RingSlots = slots;
+        var profile = next.Profiles.Single(profile => profile.Id == profileId);
+        profile.RingSlots = slots;
+        profile.CircleTemplateId = null;
         CommitSettings(next, status);
     }
 

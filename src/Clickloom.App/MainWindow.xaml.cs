@@ -50,6 +50,8 @@ public partial class MainWindow : Window
     {
         _previewOnly = previewOnly;
         InitializeComponent();
+        CircleTemplateList.ItemsSource = BuiltInPresets;
+        CircleTemplateList.SelectedIndex = 0;
         Title = "Moushift · " + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         AboutVersionText.Text = Title + " · Windows";
         ThemeCombo.ItemsSource = ThemeManager.Choices; ThemeCombo.SelectedValue = ThemeManager.Current;
@@ -717,6 +719,9 @@ public partial class MainWindow : Window
         InspectorEmpty.Visibility = MappingPage.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         DevicesPage.Visibility = page == "devices" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = page == "about" ? Visibility.Visible : Visibility.Collapsed;
+        CirclesPage.Visibility = page == "circles" ? Visibility.Visible : Visibility.Collapsed;
+        if (page == "circles") RefreshCircleLibrary();
+        else CloseLibraryPicker();
         ProfilesPage.Visibility = page == "profiles" ? Visibility.Visible : Visibility.Collapsed;
         AppearancePage.Visibility = page == "appearance" ? Visibility.Visible : Visibility.Collapsed;
         if (workspace && _selectedDevice?.DeviceKey is not null)
@@ -733,7 +738,7 @@ public partial class MainWindow : Window
         }
         else CloseEditor();
         if (page == "setup") UpdateSetupStatus();
-        foreach (var (navigation, selected) in new[] { (DevicesNav, workspace), (ProfilesNav, page == "profiles"), (AboutNav, page == "about"), (AppearanceNav, page is "appearance" or "setup"), (SetupNav, page == "setup") })
+        foreach (var (navigation, selected) in new[] { (DevicesNav, workspace), (CirclesNav, page == "circles"), (ProfilesNav, page == "profiles"), (AboutNav, page == "about"), (AppearanceNav, page is "appearance" or "setup"), (SetupNav, page == "setup") })
         {
             navigation.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, selected ? "Ink" : "Muted");
             navigation.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
@@ -741,7 +746,7 @@ public partial class MainWindow : Window
             navigation.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, selected ? "Accent" : "TransparentBrush");
             navigation.BorderThickness = new Thickness(1);
         }
-        PageTitle.Text = page switch { "devices" => "Devices", "about" => "Help", "profiles" => "Profiles", "appearance" => "Settings", "setup" => "Input support", _ => "Customize" };
+        PageTitle.Text = page switch { "devices" => "Devices", "about" => "Help", "profiles" => "Profiles", "circles" => "Circles", "appearance" => "Settings", "setup" => "Input support", _ => "Customize" };
         ApplyWorkspaceSizing();
     }
     private void RefreshDevices_Click(object sender, RoutedEventArgs e) => RefreshDevices();

@@ -37,6 +37,7 @@ public partial class MainWindow
         if (dialog.ShowDialog() != true) return;
         var next = _settings.DeepClone(); var target = next.Profiles.Single(p => p.Id == _editingProfileId);
         target.Bindings = previous.Bindings.Select(b => b.DeepClone()).ToList();
+        target.CircleTemplateId = null;
         target.RingSlots = previous.RingSlots.Select(s => s.DeepClone()).ToList();
         target.AuxiliaryKeys.Clear();
         if (CommitSettings(next, "Previous assignments imported for " + _selectedDevice?.Name)) RefreshBindings();

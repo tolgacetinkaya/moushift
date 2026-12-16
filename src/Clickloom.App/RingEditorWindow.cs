@@ -18,6 +18,8 @@ public sealed partial class RingEditorWindow : Window
     private readonly string? _deviceKey;
     private readonly Clickloom.Windows.MouseRemappingService? _service;
     private Guid _profileId;
+    internal Guid? EditingTemplateId { get; }
+    internal bool TemplateLayoutChanged => EditingTemplateId.HasValue && Document.IsChanged;
     private readonly Canvas _canvas = new() { Width = 620, Height = 570, Background = Brushes.Transparent };
     private readonly StackPanel _catalog = new();
     private Brush _glass;
@@ -54,7 +56,7 @@ public sealed partial class RingEditorWindow : Window
     internal Guid EditingProfileId => _profileId;
     private MappingProfile Profile => _draft.Profiles.Single(p => p.Id == _profileId);
     private MappingProfile General => _draft.Profiles.First(p => p.DeviceKey == _deviceKey && p.ApplicationPath is null);
-    private IEnumerable<MappingProfile> DeviceProfiles => _draft.Profiles.Where(p => p.DeviceKey == _deviceKey);
+    private IEnumerable<MappingProfile> DeviceProfiles => EditingTemplateId.HasValue ? [] : _draft.Profiles.Where(p => p.DeviceKey == _deviceKey);
     private static Brush B(string key) => ThemeManager.Brush(key);
     private static TextBlock Text(string value, double size = 13, string color = "Ink") => new() { Text = value, FontSize = size, Foreground = B(color) };
 
@@ -75,10 +77,16 @@ public sealed partial class RingEditorWindow : Window
     private static AppSettings SingleProfile(IEnumerable<RingSlot> slots, string? name)
     { var s = AppSettings.CreateDefault(); s.Profiles[0].Name = name ?? "General"; s.Profiles[0].RingSlots = slots.Select(x => x.DeepClone()).ToList(); return s; }
 
-    public RingEditorWindow(AppSettings settings, Guid profileId, Clickloom.Windows.MouseRemappingService? service, string? deviceName)
+    public RingEditorWindow(AppSettings settings, Guid profileId, Clickloom.Windows.MouseRemappingService? service, string? deviceName,
+        bool fromLibrary = false, Guid? templateId = null)
     {
         _draft = settings.DeepClone(); _initialSettings = System.Text.Json.JsonSerializer.Serialize(_draft);
-        _profileId = profileId == Guid.Empty ? _draft.Profiles[0].Id : profileId; _deviceKey = Profile.DeviceKey; _service = service;
+        EditingTemplateId = templateId;
+        _profileId = templateId ?? (profileId == Guid.Empty ? _draft.Profiles[0].Id : profileId);
+        _deviceKey = templateId.HasValue ? null : Profile.DeviceKey;
+        _service = service;
+        var template = templateId.HasValue ? _draft.CircleTemplates.Single(t => t.Id == templateId.Value) : null;
+        if (template is not null) _documents[_profileId] = new(template.RingSlots);
         _glass = CircleVisuals.Glass(Palette);
         _glassInkShadow = CircleVisuals.GlassInkShadow(Palette);
         foreach (var profile in DeviceProfiles)
@@ -86,7 +94,8 @@ public sealed partial class RingEditorWindow : Window
             _documents[profile.Id] = new(profile.RingSlots);
             _originalPreferences[profile.Id] = new(profile.CircleAutoSwitch, profile.ManualCircleProfileId, profile.InheritCircleTrigger);
         }
-        Title = "Click Circle · " + (deviceName ?? Profile.DeviceName ?? "Mouse");
+        string caption = template?.Name ?? deviceName ?? Profile.DeviceName ?? "Click Circle";
+        Title = "Click Circle · " + caption;
         Width = 1220; Height = 880; MinWidth = 1080; MinHeight = 720;
         Background = B("Bg"); Foreground = B("Ink"); FontFamily = CircleVisuals.TextFont; FontSize = 13;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -99,16 +108,18 @@ public sealed partial class RingEditorWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(_redo, "Redo Circle edit");
         _undo.Click += (_, _) => History(false); _redo.Click += (_, _) => History(true); _undo.Margin = new(0, 0, 6, 0);
         history.Children.Add(_undo); history.Children.Add(_redo);
+        if (_deviceKey is not null) history.Children.Add(CreateAddProfileButton());
         DockPanel.SetDock(history, Dock.Right); header.Children.Add(history);
-        var backToButtons = new Button { Content = IconLabel(CircleVisuals.BackIcon, "Back to buttons"), Margin = new(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
-        System.Windows.Automation.AutomationProperties.SetName(backToButtons, "Back to buttons");
+        string backLabel = fromLibrary ? "Back to Circles" : "Back to buttons";
+        var backToButtons = new Button { Content = IconLabel(CircleVisuals.BackIcon, backLabel), Margin = new(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(backToButtons, backLabel);
         backToButtons.Click += (_, _) => { if (_hostedClose is not null) _hostedClose(); else Close(); };
         DockPanel.SetDock(backToButtons, Dock.Left); header.Children.Add(backToButtons);
-        var heading = new StackPanel(); var title = Text("Click Circle", 34); title.FontWeight = FontWeights.SemiBold; heading.Children.Add(title);
-        var subtitle = Text(deviceName ?? Profile.DeviceName ?? "Circle workspace", 13, "Muted"); subtitle.Margin = new(0, 5, 0, 0); heading.Children.Add(subtitle); header.Children.Add(heading); root.Children.Add(header);
+        var heading = new StackPanel(); var title = Text(template is null ? "Click Circle" : "Edit template", 34); title.FontWeight = FontWeights.SemiBold; heading.Children.Add(title);
+        var subtitle = Text(caption, 13, "Muted"); subtitle.Margin = new(0, 5, 0, 0); heading.Children.Add(subtitle); header.Children.Add(heading); root.Children.Add(header);
         var contextLabel = new StackPanel(); _contextTitle.Text = "Circle for"; _contextTitle.Foreground = B("Muted"); contextLabel.Children.Add(_contextTitle);
         var tabs = new WrapPanel(); tabs.Children.Add(_profiles);
-        var add = new Button { Content = "+ App-specific Circle", Margin = new(8, 0, 0, 0), IsEnabled = _deviceKey is not null }; add.Click += (_, _) => ShowApplicationPicker(); tabs.Children.Add(add); contextLabel.Children.Add(tabs);
+        contextLabel.Children.Add(tabs);
         _adapt.Margin = new(12, 4, 12, 4); _adapt.VerticalAlignment = VerticalAlignment.Center;
         tabs.Children.Add(_adapt); tabs.Children.Add(_manual);
         _scopeHint.Foreground = B("Muted"); contextLabel.Children.Add(_scopeHint);
@@ -121,7 +132,7 @@ public sealed partial class RingEditorWindow : Window
 
         var body = new Grid { Margin = new(16, 0, 16, 0) }; body.ColumnDefinitions.Add(new() { MinWidth = 340 }); body.ColumnDefinitions.Add(new() { Width = new(6) }); body.ColumnDefinitions.Add(_libraryColumn);
         body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new());
-        body.Children.Add(contextSurface);
+        if (!fromLibrary || _deviceKey is not null) body.Children.Add(contextSurface);
         var splitter = new GridSplitter { Width = 6, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Style = (Style)FindResource("WorkspaceSplitter"), ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ToolTip = "Drag to resize action library" };
         Grid.SetColumn(splitter, 1); Grid.SetRowSpan(splitter, 2); splitter.DragCompleted += (_, e) => { if (!e.Canceled) _libraryResized?.Invoke(_libraryColumn.ActualWidth); }; body.Children.Add(splitter);
         var workspace = new Grid { Margin = new(8, 0, 8, 0) };
@@ -150,7 +161,8 @@ public sealed partial class RingEditorWindow : Window
         library.Children.Add(new ScrollViewer { Content = _catalog, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         var libraryTab = new Button { Content = "Action library", Margin = new(0, 0, 4, 0) };
         _showColors.IsEnabled = _deviceKey is not null;
-        var sideTabs = new UniformGrid { Columns = 2, Margin = new(18, 16, 18, 0), Children = { libraryTab, _showColors } };
+        if (template is not null) _showColors.Visibility = Visibility.Collapsed;
+        var sideTabs = new UniformGrid { Columns = template is null ? 2 : 1, Margin = new(18, 16, 18, 0), Children = { libraryTab, _showColors } };
         var sideContent = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         DockPanel.SetDock(sideTabs, Dock.Top);
         var sidePanel = new DockPanel { Children = { sideTabs, sideContent } };
@@ -191,17 +203,40 @@ public sealed partial class RingEditorWindow : Window
         };
         buttons.Children.Add(preview);
         var save = new Button { Content = "Save changes", Style = (Style)FindResource("Primary") };
-        save.Click += (_, _) => { var candidate = _draft.DeepClone(); ApplyTo(candidate); var errors = SettingsValidator.Validate(candidate); if (errors.Count > 0) SetStatus(string.Join(" ", errors), true); else if (_hostedSave is not null) _hostedSave(); else DialogResult = true; }; buttons.Children.Add(save);
+        save.Click += (_, _) =>
+        {
+            try
+            {
+                if (_hostedSave is not null) { _hostedSave(); return; }
+                var candidate = _draft.DeepClone();
+                ApplyTo(candidate);
+                var errors = SettingsValidator.Validate(candidate);
+                if (errors.Count > 0) SetStatus(string.Join(" ", errors), true);
+                else DialogResult = true;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            {
+                SetStatus(error.Message, true);
+            }
+        };
+        buttons.Children.Add(save);
         DockPanel.SetDock(buttons, Dock.Right); footer.Children.Add(buttons); _status.Foreground = B("Muted"); footer.Children.Add(_status); Grid.SetRow(footer, 2); root.Children.Add(footer);
         AttachDragLayer(root); Grid.SetRowSpan(_applicationPickerHost, 3); Panel.SetZIndex(_applicationPickerHost, 100); root.Children.Add(_applicationPickerHost); Content = new AdornerDecorator { Child = root };
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); if (_hoverFolder is { } path) { _folder.Clear(); _folder.AddRange(path); _hoverFolder = null; _selected = null; Refresh(); } };
         root.PreviewKeyDown += (_, e) => { if (_applicationPickerHost.Visibility == Visibility.Visible || (Keyboard.Modifiers & ModifierKeys.Control) == 0 || Keyboard.FocusedElement is TextBox) return; if (e.Key is Key.Z or Key.Y) { History(e.Key == Key.Y); e.Handled = true; } };
         Closing += (_, e) => { if (DialogResult == true || _discarded || !HasChanges()) return; if (new ConfirmActionWindow("Discard changes", "Discard Circle changes?", "Your saved profiles have not been changed. Discard this editing session?", "Discard") { Owner = DialogOwner }.ShowDialog() != true) e.Cancel = true; };
-        Closed += (_, _) => { HideApplicationPicker(); EndDragPresentation(); _preview?.Close(); }; RefreshProfiles(); Refresh(); RefreshCatalog();
+        Closed += (_, _) => { HideApplicationPicker(); EndDragPresentation(); _preview?.Close(); };
+        if (template is null) RefreshProfiles();
+        Refresh(); RefreshCatalog();
     }
     private bool HasChanges() => _documents.Values.Any(d => d.IsChanged) || System.Text.Json.JsonSerializer.Serialize(_draft) != _initialSettings;
     public void ApplyTo(AppSettings target)
     {
+        if (EditingTemplateId is Guid templateId)
+        {
+            if (Document.IsChanged) CircleLibrary.UpdateTemplate(target, templateId, Slots);
+            return;
+        }
         foreach (var profile in DeviceProfiles.ToArray())
         {
             var original = _originalPreferences.GetValueOrDefault(profile.Id);
@@ -214,7 +249,10 @@ public sealed partial class RingEditorWindow : Window
             }
             var document = _documents[profile.Id];
             if (original is null || document.IsChanged)
+            {
                 existing.RingSlots = document.Slots.Select(s => s.DeepClone()).ToList();
+                existing.CircleTemplateId = null;
+            }
             if (original is null || original.AutoSwitch != profile.CircleAutoSwitch)
                 existing.CircleAutoSwitch = profile.CircleAutoSwitch;
             if (original is null || original.ManualProfileId != profile.ManualCircleProfileId)
@@ -224,14 +262,60 @@ public sealed partial class RingEditorWindow : Window
         }
         ApplyMyActions(target);
     }
-    internal void ShowApplicationPicker()
+    private Button CreateAddProfileButton()
+    {
+        var button = new Button { Content = "+ Add Profile", Margin = new(12, 0, 0, 0) };
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        void Add(string label, string hint, Action select)
+        {
+            var item = new MenuItem { Header = label, ToolTip = hint };
+            item.Click += (_, _) => select();
+            menu.Items.Add(item);
+        }
+        Add("General Profile", "Edit the default Circle for this mouse", () => ShowProfileStarter(null, false));
+        Add("Application Profile", "Create or edit a Circle for one application", ShowApplicationPicker);
+        Add("Import Profile", "Import a .moushift-circle layout into the selected profile", ImportProfile);
+        button.ContextMenu = menu;
+        button.Click += (_, _) => menu.IsOpen = true;
+        return button;
+    }
+
+    private void ImportProfile()
+    {
+        var layout = MainWindow.PickCircleLayout(DialogOwner);
+        if (layout is null) return;
+        string target = Profile.ApplicationPath is null ? "General Profile" : Profile.Name;
+        string message = $"Replace the Circle in {target} for {General.DeviceName ?? "this mouse"}? Choose Save changes to keep the imported layout.";
+        if (MainWindow.ImportOmissions(layout) is string note) message += "\n\n" + note;
+        if (new ConfirmActionWindow("Import Profile", "Replace this Circle layout?", message, "Use layout")
+            { Owner = DialogOwner }.ShowDialog() == true) StageImportedLayout(layout);
+    }
+
+    private void StageImportedLayout(PortableCircleLayout layout)
+    {
+        if (!ReplaceSlots(Document, layout.Slots, out var error)) { SetStatus(error, true); return; }
+        ResetNavigation();
+        Refresh();
+        SetStatus("Layout imported. Choose Save changes to keep it.");
+    }
+
+    private static bool ReplaceSlots(CircleDocument document, IEnumerable<RingSlot> source, out string error) =>
+        document.Change(slots =>
+        {
+            slots.Clear();
+            slots.AddRange(source.Select(slot => slot.DeepClone()));
+        }, out error);
+
+    internal void ShowApplicationPicker() => ShowApplicationPicker(null);
+
+    private void ShowApplicationPicker(bool? automatic)
     {
         if (_deviceKey is null) return;
         HideApplicationPicker();
         _preview?.Close();
         _applicationPickerHost.Content = new ApplicationPicker(DialogOwner, General.DeviceName ?? "This mouse",
             DeviceProfiles.Where(p => p.ApplicationPath is not null).Select(p => p.ApplicationPath!),
-            General.CircleAutoSwitch ?? General.AutoSwitchApplications ?? _draft.AutoSwitchProfiles, SelectApplication, HideApplicationPicker);
+            automatic ?? General.CircleAutoSwitch ?? General.AutoSwitchApplications ?? _draft.AutoSwitchProfiles, SelectApplication, HideApplicationPicker);
         _applicationPickerHost.Visibility = Visibility.Visible;
     }
     private void HideApplicationPicker()
@@ -239,20 +323,83 @@ public sealed partial class RingEditorWindow : Window
     private void SelectApplication(Clickloom.Windows.ApplicationEntry app, bool automatic)
     {
         if (_deviceKey is null || app.ExecutablePath is null) return;
+        ShowProfileStarter(app, automatic);
+    }
+
+    private void OpenProfileDraft(Guid id)
+    {
+        _profileId = id;
+        HideApplicationPicker();
+        ResetNavigation();
+        RefreshProfiles();
+        Refresh();
+        RefreshCatalog();
+    }
+
+    private void ShowProfileStarter(Clickloom.Windows.ApplicationEntry? app, bool automatic)
+    {
+        HideApplicationPicker();
+        _preview?.Close();
+        var choices = new List<(string Name, List<RingSlot> Slots)>();
+        foreach (var preset in MainWindow.PresetsForApplication(app?.ExecutablePath))
+            choices.Add((choices.Count == 0 && preset.Kind != CircleTemplate.Teams && BrowserCircles.Identify(app?.ExecutablePath) is null ? "Default" : preset.Title,
+                CircleLayoutTransfer.CreateTemplate(preset.Kind)));
+        if (choices.Count == 0) choices.Add(("Default", RingDefaults.Create()));
+        choices.Add(("Start with a blank profile", RingNavigation.EmptyFolder()));
+        var existing = app is null ? General : ProfileResolver.FindApplication(DeviceProfiles, app.ExecutablePath);
+        if (app is not null) choices.Add(("Copy this mouse's general layout", _documents[General.Id].Slots));
+        if (existing is not null) choices.Add(("Keep current layout", _documents[existing.Id].Slots));
+
+        var panel = new StackPanel { Margin = new(28), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Center };
+        var back = new Button { Content = app is null ? "Back to Circle" : "Back to applications", HorizontalAlignment = HorizontalAlignment.Left };
+        back.Click += (_, _) => { if (app is null) HideApplicationPicker(); else ShowApplicationPicker(automatic); };
+        panel.Children.Add(back);
+        var title = Text("Choose a profile for " + (app?.Name ?? "System"), 27);
+        title.Margin = new(0, 18, 0, 6);
+        panel.Children.Add(title);
+        panel.Children.Add(Text(existing is not null
+            ? "This profile already exists. Save changes will update its Circle on this mouse."
+            : "Choose a starting layout for this application on this mouse.", 13, "Muted"));
+        var layouts = new ComboBox { ItemsSource = choices.Select(c => c.Name).ToArray(), SelectedIndex = existing is null ? 0 : choices.Count - 1, Margin = new(0, 14, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(layouts, "Starting layout");
+        panel.Children.Add(layouts);
+        var preview = new CirclePreview();
+        preview.SetSlots(choices[layouts.SelectedIndex].Slots, Palette);
+        layouts.SelectionChanged += (_, _) => { if (layouts.SelectedIndex >= 0) preview.SetSlots(choices[layouts.SelectedIndex].Slots, Palette); };
+        panel.Children.Add(preview);
+        var use = new Button { Content = "Use layout", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Right };
+        use.Click += (_, _) => ApplyProfileStarter(app, automatic, choices[layouts.SelectedIndex].Slots);
+        panel.Children.Add(use);
+        _applicationPickerHost.Content = new ScrollViewer { Background = B("Bg"), Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _applicationPickerHost.Visibility = Visibility.Visible;
+        layouts.Focus();
+    }
+
+    private void ApplyProfileStarter(Clickloom.Windows.ApplicationEntry? app, bool automatic, List<RingSlot> slots)
+    {
         try
         {
-            // Copy the latest default draft, including unsaved folder/shortcut edits.
-            General.RingSlots = _documents[General.Id].Slots.Select(s => s.DeepClone()).ToList();
-            var profile = ApplicationCircleProfiles.GetOrCreate(_draft, _deviceKey, app.ExecutablePath, app.Name);
-            if (!_documents.ContainsKey(profile.Id)) _documents[profile.Id] = new(profile.RingSlots);
-            _profileId = profile.Id; General.CircleAutoSwitch = automatic;
-            HideApplicationPicker(); ResetNavigation(); RefreshProfiles(); Refresh(); RefreshCatalog();
+            var profile = General;
+            if (app?.ExecutablePath is string path)
+            {
+                profile = ApplicationCircleProfiles.GetOrCreate(_draft, _deviceKey!, path, app.Name);
+                if (_documents.TryGetValue(profile.Id, out var document))
+                {
+                    if (!ReplaceSlots(document, slots, out var appError)) throw new InvalidOperationException(appError);
+                }
+                else _documents.Add(profile.Id, new(slots));
+                General.CircleAutoSwitch = automatic;
+            }
+            else if (!ReplaceSlots(_documents[General.Id], slots, out var error))
+                throw new InvalidOperationException(error);
+            OpenProfileDraft(profile.Id);
         }
-        catch (InvalidOperationException error) { HideApplicationPicker(); SetStatus(error.Message, true); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        { HideApplicationPicker(); SetStatus(error.Message, true); }
     }
     private void RefreshProfiles()
     {
-        _loading = true; var profiles = DeviceProfiles.OrderBy(p => p.ApplicationPath is not null).Select(p => new ProfileChoice(p.Id, p.ApplicationPath is null ? "All applications" : p.Name)).ToArray(); _profiles.ItemsSource = profiles; _profiles.SelectedValue = _profileId;
+        _loading = true; var profiles = DeviceProfiles.OrderBy(p => p.ApplicationPath is not null).Select(p => new ProfileChoice(p.Id, p.ApplicationPath is null ? "General Profile" : p.Name)).ToArray(); _profiles.ItemsSource = profiles; _profiles.SelectedValue = _profileId;
         _manual.ItemsSource = profiles; _manual.SelectedValue = General.ManualCircleProfileId ?? General.Id;
         _adapt.IsChecked = General.CircleAutoSwitch ?? General.AutoSwitchApplications ?? _draft.AutoSwitchProfiles;
         _manual.Visibility = _adapt.IsChecked == true ? Visibility.Collapsed : Visibility.Visible; _loading = false; UpdateScopeHint();
@@ -268,7 +415,10 @@ public sealed partial class RingEditorWindow : Window
     private void ResetNavigation() { _folder.Clear(); _selected = null; }
     private void Refresh()
     {
-        _loading = true; _inherit.IsChecked = Profile.InheritCircleTrigger; _inherit.Visibility = Profile.ApplicationPath is null ? Visibility.Collapsed : Visibility.Visible; _loading = false;
+        _loading = true;
+        _inherit.IsChecked = !EditingTemplateId.HasValue && Profile.InheritCircleTrigger;
+        _inherit.Visibility = EditingTemplateId.HasValue || Profile.ApplicationPath is null ? Visibility.Collapsed : Visibility.Visible;
+        _loading = false;
         _undo.IsEnabled = Document.CanUndo; _redo.IsEnabled = Document.CanRedo;
         if (_folder.Count > 0 && RingNavigation.Resolve(Slots, _folder)?.Kind != RingSlotKind.Folder) _folder.Clear();
         _breadcrumb.Text = _folder.Count == 0 ? "Main Circle" : "Main Circle / " + RingNavigation.Resolve(Slots, _folder)!.Name;
@@ -303,7 +453,7 @@ public sealed partial class RingEditorWindow : Window
         _selection.Text = slot?.Name ?? "Select a position"; _edit.IsEnabled = _remove.IsEnabled = slot is not null; _open.Visibility = slot?.Kind == RingSlotKind.Folder ? Visibility.Visible : Visibility.Collapsed;
         if (_colorsPanel?.Parent is not null) _colorsPanel.Refresh();
         bool folderContext = _selected is null && _folder.Count > 0;
-        _edit.Content = folderContext ? "Folder settings" : slot is not null && FindMyAction(slot.DefinitionId) is not null ? "Edit saved action" : "Edit";
+        _edit.Content = folderContext ? "Folder settings" : !EditingTemplateId.HasValue && slot is not null && FindMyAction(slot.DefinitionId) is not null ? "Edit saved action" : "Edit";
         _remove.Content = folderContext ? "Delete folder" : "Remove";
         if (folderContext) _open.Visibility = Visibility.Collapsed;
         _addShortcut.Visibility = _folder.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -348,7 +498,7 @@ public sealed partial class RingEditorWindow : Window
             else { labelLeft = point.X - 55; labelTop = point.Y < 268 ? point.Y - 57 : point.Y + 32; }
         }
         Canvas.SetLeft(label, labelLeft); Canvas.SetTop(label, labelTop); _canvas.Children.Add(label);
-        if (path.Length > 1 && slot.Action.Kind == ActionKind.Shortcut)
+        if (path.Length > 1 && slot.Action.Kind == ActionKind.Shortcut && CircleLayoutTransfer.NativeOfficeCommand(slot) is null)
         {
             var combination = Text(InputPresentation.Action(slot.Action), 10, "Muted"); combination.Width = label.Width; combination.TextAlignment = label.TextAlignment; combination.TextTrimming = TextTrimming.CharacterEllipsis; combination.IsHitTestVisible = false;
             Canvas.SetLeft(combination, labelLeft); Canvas.SetTop(combination, labelTop + 16); _canvas.Children.Add(combination);
@@ -426,12 +576,20 @@ public sealed partial class RingEditorWindow : Window
     private void EditSelected()
     {
         if (SelectedPath is not { } selected || RingNavigation.Resolve(Slots, selected) is not { } slot) return;
-        if (FindMyAction(slot.DefinitionId) is { } saved)
+        if (!EditingTemplateId.HasValue && FindMyAction(slot.DefinitionId) is { } saved)
         {
             EditMyAction(saved, saved.Slot);
             return;
         }
-        var form = new CircleActionWindow(slot, _service, DeviceProfiles) { Owner = DialogOwner }; if (form.ShowDialog() != true) return;
+        var targets = DeviceProfiles;
+        if (EditingTemplateId.HasValue && slot.Action.Kind == ActionKind.SelectCircleProfile)
+        {
+            Guid.TryParse(slot.Action.Arguments, out var targetId);
+            var original = _draft.Profiles.FirstOrDefault(p => p.Id == targetId);
+            targets = _draft.Profiles.Where(p => p.DeviceKey is not null && (original is null || p.DeviceKey == original.DeviceKey))
+                .DistinctBy(p => p.ApplicationPath, StringComparer.OrdinalIgnoreCase);
+        }
+        var form = new CircleActionWindow(slot, _service, targets) { Owner = DialogOwner }; if (form.ShowDialog() != true) return;
         var path = selected.ToArray();
         bool ok = Document.Change(root =>
         {
@@ -459,8 +617,10 @@ public sealed partial class RingEditorWindow : Window
     {
         _catalog.Children.Clear(); string query = _search.Text.Trim();
         foreach (var (name, button) in _providerButtons) { button.Background = B(_provider == name ? "RingSelection" : "Bg"); button.BorderBrush = B(_provider == name ? "Accent" : "Line"); }
-        if (_provider == CustomCircleAction.Provider) AddMyActionControls();
-        var actions = CircleCatalog.Actions.Concat((_draft.MyActions ?? []).Select(action => action.Definition()))
+        if (!EditingTemplateId.HasValue && _provider == CustomCircleAction.Provider) AddMyActionControls();
+        string? appPath = EditingTemplateId is Guid id ? _draft.CircleTemplates.Single(t => t.Id == id).ApplicationPath : Profile.ApplicationPath;
+        var actions = CircleLayoutTransfer.ApplicationActions(appPath).Concat(CircleCatalog.Actions).Concat((_draft.MyActions ?? []).Select(action => action.Definition()))
+            .Where(a => !EditingTemplateId.HasValue || a.Template.Action.Kind != ActionKind.SelectCircleProfile)
             .Where(a => (query.Length > 0 || a.Provider == _provider) && (query.Length == 0 || (a.Title + " " + a.Category + " " + a.Provider).Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
         foreach (var category in actions.GroupBy(a => (a.Provider, a.Category)))
         {
@@ -473,7 +633,7 @@ public sealed partial class RingEditorWindow : Window
                 var title = Text(definition.Title, 12.5); title.TextTrimming = TextTrimming.CharacterEllipsis; content.Children.Add(title);
                 var row = new Border { Child = content, Background = B("PanelLight"), BorderBrush = B("ControlEdge"), BorderThickness = new(1), CornerRadius = new(8), Padding = new(14, 10, 14, 10), Margin = new(0, 3, 0, 3), Cursor = Cursors.Hand, ToolTip = "Drag to a position, or double-click to add" };
                 WireDrag(row, new PlacementDrag(_profileId, definition, null)); row.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) { if (_selected is not null) PlaceDefinition(definition, _selected, false); else if (_folder.Count > 0) PlaceDefinition(definition, _folder.Append(RingNavigation.Resolve(Slots, _folder)!.Children.Count).ToArray(), true); else SetStatus("Select a position first.", true); e.Handled = true; } };
-                list.Children.Add(FindMyAction(definition.Id) is { } saved ? MyActionRow(row, saved) : row);
+                list.Children.Add(!EditingTemplateId.HasValue && FindMyAction(definition.Id) is { } saved ? MyActionRow(row, saved) : row);
             }
             _catalog.Children.Add(new Expander { Header = category.Key.Category, Content = list, IsExpanded = query.Length > 0 || category.Key.Provider == CustomCircleAction.Provider, Foreground = B("Muted"), Margin = new(0, 4, 0, 10), Padding = new(0, 6, 0, 0) });
         }
@@ -516,15 +676,82 @@ public sealed partial class RingEditorWindow : Window
         // The real picker callback must keep unsaved defaults and reopen existing app drafts.
         string savedBefore = System.Text.Json.JsonSerializer.Serialize(fixture);
         editor.SelectApplication(new("Browser", @"C:\Apps\browser.exe", "Fixture"), true);
+        if (editor._applicationPickerHost.Content is not ScrollViewer || editor.DeviceProfiles.Any(p => p.Name == "Browser"))
+            throw new InvalidOperationException("Choosing a new app must wait for its starter layout.");
+        var starterPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        var starterList = starterPanel.Children.OfType<ComboBox>().Single();
+        starterList.SelectedIndex = starterList.Items.Count - 1;
+        starterPanel.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Guid browserId = editor.EditingProfileId;
         if (editor.Slots[3].Children.Count != 2 || editor.Profile.InheritCircleTrigger != true
             || editor.General.CircleAutoSwitch != true || editor._profiles.SelectedValue is not Guid selectedApp || selectedApp != browserId)
             throw new InvalidOperationException("App selection did not copy the current Circle draft or select its profile.");
         editor.Document.Place([0], CircleCatalog.Actions.Single(x => x.Id == "keyboard.copy").Create(), false, out error);
         editor.SelectApplication(new("Browser", @"C:\Apps\BROWSER.exe", "Fixture"), true);
+        var existingPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        if ((string)existingPanel.Children.OfType<ComboBox>().Single().SelectedItem != "Keep current layout")
+            throw new InvalidOperationException("An existing profile must initially keep the current layout.");
+        existingPanel.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (editor.EditingProfileId != browserId || editor.Slots[0].Action.KeyCode != 0x43
             || System.Text.Json.JsonSerializer.Serialize(fixture) != savedBefore)
             throw new InvalidOperationException("Reopening an app replaced its draft or wrote saved settings.");
+        var word = new Clickloom.Windows.ApplicationEntry("Word", @"C:\Office\WINWORD.EXE", "Fixture");
+        editor.SelectApplication(word, true);
+        var wordPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        var wordLayouts = wordPanel.Children.OfType<ComboBox>().Single();
+        if (!wordLayouts.Items.Contains("Default") || wordLayouts.Items.Count != 4)
+            throw new InvalidOperationException("Word must offer its built-in layouts alongside blank and copy.");
+        editor.HideApplicationPicker();
+        if (editor.DeviceProfiles.Any(p => p.ApplicationPath == word.ExecutablePath))
+            throw new InvalidOperationException("Cancelling the starter created an app profile.");
+        editor.SelectApplication(word, true);
+        wordPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        wordPanel.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!editor.Slots.Any(slot => slot.DefinitionId == "word.comment"))
+            throw new InvalidOperationException("Word Default opened with the wrong application layout.");
+        var gx = new Clickloom.Windows.ApplicationEntry("Opera GX", @"C:\Apps\Opera GX\opera.exe", "Fixture");
+        editor.SelectApplication(gx, true);
+        var gxPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        gxPanel.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!editor.Slots.Any(slot => slot.DefinitionId == "gx.control")
+            || !editor._catalog.Children.OfType<Expander>().Any(e => Equals(e.Header, "Social sites"))
+            || BrowserCircles.Sites.Any(site => CircleVisuals.IconVisual(site.Icon, 20, Brushes.White) is not Image { Source.Width: > 0 }))
+            throw new InvalidOperationException("The GX starter, browser library or bundled site icons were unavailable.");
+        var teams = new Clickloom.Windows.ApplicationEntry("Microsoft Teams", @"C:\Apps\ms-teams.exe", "Fixture");
+        editor.SelectApplication(teams, true);
+        var teamsPanel = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        var teamsLayouts = teamsPanel.Children.OfType<ComboBox>().Single();
+        if (!Equals(teamsLayouts.SelectedItem, "Microsoft Teams – Meeting"))
+            throw new InvalidOperationException("Selecting Teams did not offer its meeting starter.");
+        teamsPanel.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (editor.Slots[0].DefinitionId != "teams.mic" || !editor._catalog.Children.OfType<Expander>().Any(e => Equals(e.Header, "Teams meeting"))
+            || editor._catalog.Children.OfType<Expander>().Any(e => Equals(e.Header, "Work sites")))
+            throw new InvalidOperationException("The Teams editor did not load its scoped actions.");
+        editor._profiles.SelectedValue = browserId;
+        if (editor._catalog.Children.OfType<Expander>().Any(e => e.Header is "Social sites" or "Work sites" or "Teams meeting"))
+            throw new InvalidOperationException("Switching away from a browser left its site actions visible.");
+        var menu = editor.CreateAddProfileButton().ContextMenu!;
+        var choices = menu.Items.Cast<MenuItem>().ToArray();
+        if (!choices.Select(item => item.Header).SequenceEqual(new[] { "General Profile", "Application Profile", "Import Profile" }))
+            throw new InvalidOperationException("Missing profile menu choices.");
+        choices[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var generalStarter = (StackPanel)((ScrollViewer)editor._applicationPickerHost.Content).Content;
+        generalStarter.Children.OfType<ComboBox>().Single().SelectedItem = "Start with a blank profile";
+        generalStarter.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (editor.Slots.Count != 8 || editor.Slots.Any(slot => slot.Action.Kind != ActionKind.Disabled))
+            throw new InvalidOperationException("Blank general layout must have eight empty positions.");
+        editor.History(false);
+        if (editor.EditingProfileId != a.Id || editor._documents[browserId].Slots[0].Action.KeyCode != 0x43)
+            throw new InvalidOperationException("Opening the general profile lost the application draft.");
+        editor._profiles.SelectedValue = browserId;
+        var imported = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Media);
+        editor.StageImportedLayout(new(imported, 0));
+        if (editor.Slots[0].DefinitionId != imported[0].DefinitionId || !editor.Document.CanUndo
+            || System.Text.Json.JsonSerializer.Serialize(fixture) != savedBefore)
+            throw new InvalidOperationException("Import did not stage an undoable change in the selected profile.");
+        editor.History(false);
+        if (editor.Slots[0].Action.KeyCode != 0x43)
+            throw new InvalidOperationException("Undo did not restore the application draft after import.");
         editor.ShowColorSettings(false);
         editor.SelectNode([3]);
         editor.SelectNode([3, 0]);
@@ -546,8 +773,42 @@ public sealed partial class RingEditorWindow : Window
             || fixture.Profiles.Single(p => p.Id == app.Id).RingSlots[0].Kind != RingSlotKind.Adjustment
             || fixture.Profiles.Single(p => p.Id == a.Id).RingSlots[0].Kind != RingSlotKind.Command)
             throw new InvalidOperationException("Circle workspace save crossed a mouse/application boundary.");
+        VerifyLibraryEditing();
         Console.WriteLine("PASS Circle editor: folder creation/open, distinct custom shortcuts, drop into folder, undo and scoped save; no live profiles changed.");
     }
+    private static void VerifyLibraryEditing()
+    {
+        var state = AppSettings.CreateDefault();
+        var general = ProfileResolver.CreateDeviceDefault("verify:library", "Library mouse");
+        state.Profiles.Add(general);
+        var template = CircleLibrary.SaveTemplate(state, "Test template", general.Id);
+        CircleLibrary.Apply(state, template.RingSlots, template.Id, [(general.DeviceKey!, "Library mouse")], null);
+        var linked = state.Profiles.Single(p => p.Id == general.Id);
+        var editor = new RingEditorWindow(state, Guid.Empty, null, null, fromLibrary: true, templateId: template.Id);
+        if (editor._colorsPanel is not null || editor._documents.Count != 1 || editor.HasChanges())
+            throw new InvalidOperationException("A saved template opened with unexpected edits or device context.");
+        var paste = CircleCatalog.Actions.Single(a => a.Id == "keyboard.paste").Create();
+        if (!editor.Document.Place([0], paste, false, out var error)) throw new InvalidOperationException(error);
+        editor.ApplyTo(state);
+        editor._discarded = true; editor.Close();
+        if (state.CircleTemplates.Single(t => t.Id == template.Id).RingSlots[0].Name != paste.Name ||
+            state.Profiles.Single(p => p.Id == linked.Id).RingSlots[0].Name != paste.Name)
+            throw new InvalidOperationException("Saving a template did not update its linked Circle.");
+
+        editor = new RingEditorWindow(state, linked.Id, null, "Library mouse", fromLibrary: true);
+        editor.ApplyTo(state);
+        if (state.Profiles.Single(p => p.Id == linked.Id).CircleTemplateId != template.Id)
+            throw new InvalidOperationException("Saving an unchanged Circle detached its template.");
+        if (!editor.Document.Place([0], CircleCatalog.Actions.Single(a => a.Id == "keyboard.copy").Create(), false, out error))
+            throw new InvalidOperationException(error);
+        editor.ApplyTo(state);
+        editor._discarded = true; editor.Close();
+        if (state.Profiles.Single(p => p.Id == linked.Id).CircleTemplateId is not null ||
+            state.CircleTemplates.Single(t => t.Id == template.Id).RingSlots[0].Name != paste.Name)
+            throw new InvalidOperationException("A local Circle edit overwrote the shared template.");
+        Console.WriteLine("PASS Circle library editor: scoped draft, shared edits and independent profile changes.");
+    }
+
     internal void ShowAdjustmentPreview() { Document.Place([0], CircleCatalog.Actions.Single(x => x.Id == "volume.adjust").Create(), false, out _); _selected = [0]; Refresh(); _discarded = true; }
     internal void ShowColorSettings(bool picker)
     {

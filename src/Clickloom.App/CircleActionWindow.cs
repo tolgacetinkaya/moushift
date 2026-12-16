@@ -59,7 +59,14 @@ internal sealed class CircleActionWindow : Window
         }
         else if (slot.Action.Kind == ActionKind.ToggleCircleAdapt) form.Children.Add(Caption("Turns automatic Circle selection on or off for this mouse. Button assignments and other mice are unchanged."));
         else if (slot.Sequence is not null) AddSequence(form, slot.Sequence, service);
-        else if (slot.Action.Kind == ActionKind.Shortcut) Add(form, "Keyboard shortcut", _shortcut);
+        else if (CircleLayoutTransfer.NativeOfficeCommand(slot) is string command)
+            form.Children.Add(Caption($"Runs {CircleLayoutTransfer.GetActionTitle(command)} in the active Office window."));
+        else if (slot.Action.Kind == ActionKind.Shortcut)
+        {
+            if (slot.DefinitionId?.StartsWith("sidebar.", StringComparison.Ordinal) == true)
+                form.Children.Add(Caption("In Opera, enable the panel in your sidebar. Open opera://settings/keyboardShortcuts, assign its Open command a shortcut, then enter the same shortcut here."));
+            Add(form, "Keyboard shortcut", _shortcut);
+        }
         else if (slot.Action.Kind == ActionKind.Text)
         { _value.AcceptsReturn = true; _value.TextWrapping = TextWrapping.Wrap; _value.Height = 140; Add(form, "Text to type", _value); }
         else if (slot.Action.Kind is ActionKind.LaunchApplication or ActionKind.OpenResource)
@@ -139,7 +146,7 @@ internal sealed class CircleActionWindow : Window
         else if (slot.Sequence is not null)
             slot.Sequence = _steps.Select(step => new InputAction { Kind = ActionKind.Shortcut, KeyCode = step.KeyCode, Modifiers = step.Modifiers }).ToList();
         else if (slot.Action.Kind == ActionKind.SelectCircleProfile) slot.Action.Arguments = _target.SelectedValue is Guid target ? target.ToString() : "";
-        else if (slot.Action.Kind == ActionKind.Shortcut) { slot.Action.KeyCode = _shortcut.KeyCode; slot.Action.Modifiers = _shortcut.Modifiers; }
+        else if (slot.Action.Kind == ActionKind.Shortcut && CircleLayoutTransfer.NativeOfficeCommand(slot) is null) { slot.Action.KeyCode = _shortcut.KeyCode; slot.Action.Modifiers = _shortcut.Modifiers; }
         else if (slot.Action.Kind == ActionKind.Text) slot.Action.Text = _value.Text;
         else if (slot.Action.Kind is ActionKind.LaunchApplication or ActionKind.OpenResource)
         {

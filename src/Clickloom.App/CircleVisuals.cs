@@ -107,6 +107,9 @@ internal static class CircleVisuals
     }
     public static FrameworkElement IconVisual(string icon, double size, Brush foreground)
     {
+        if (icon.StartsWith("site.", StringComparison.Ordinal) && BrowserCircles.Sites.Any(site => site.Icon == icon))
+            return new Image { Width = size, Height = size, Source = new System.Windows.Media.Imaging.BitmapImage(
+                new Uri("pack://application:,,,/Moushift;component/Assets/Sites/" + icon[5..] + ".png")) };
         if (icon is UndoIcon or RedoIcon)
         {
             return new System.Windows.Shapes.Path

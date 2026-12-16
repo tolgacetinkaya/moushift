@@ -35,6 +35,20 @@ public static class SettingsValidator
         if (!settings.Profiles.Any(profile => profile is not null && profile.Id == settings.ActiveProfileId))
             errors.Add("The selected profile was not found.");
 
+        var templateIds = new HashSet<Guid>();
+        var templateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (settings.CircleTemplates is null || settings.CircleTemplates.Count > CircleLibrary.MaximumTemplates)
+            errors.Add($"Save up to {CircleLibrary.MaximumTemplates} Circle templates.");
+        else foreach (var template in settings.CircleTemplates)
+        {
+            if (template is null) { errors.Add("A Circle template cannot be empty."); continue; }
+            if (template.Id == Guid.Empty || !templateIds.Add(template.Id)) errors.Add("Circle template identifiers must be unique and nonempty.");
+            if (string.IsNullOrWhiteSpace(template.Name) || template.Name.Length > 80 || !templateNames.Add(template.Name.Trim()))
+                errors.Add("Choose a unique Circle template name of 1–80 characters.");
+            if (template.ApplicationPath is not null && !IsAbsolutePath(template.ApplicationPath))
+                errors.Add("Circle template applications require an absolute file path.");
+            ValidateLayout(template.RingSlots, errors);
+        }
         var profileIds = new HashSet<Guid>();
         var learnedIds = new HashSet<Guid>(); var learnedKeys = new HashSet<string>(StringComparer.Ordinal);
         if (settings.LearnedControls is null || settings.LearnedControls.Count > 256) errors.Add("A maximum of 256 learned controls is supported.");
@@ -69,8 +83,9 @@ public static class SettingsValidator
                 if (!IsAbsolutePath(profile.ApplicationPath)) errors.Add("Application profiles require an absolute file path.");
                 else if (!applicationPaths.Add((profile.DeviceKey ?? "") + "|" + profile.ApplicationPath)) errors.Add("Only one automatic profile is allowed per device and application.");
             }
-            if (profile.RingSlots is null || profile.RingSlots.Count != 8) errors.Add("Action Ring must contain eight segments.");
-            else ValidateRing(profile.RingSlots, 0, new HashSet<RingSlot>(ReferenceEqualityComparer.Instance), errors);
+            if (profile.CircleTemplateId is { } templateId && (profile.DeviceKey is null || !templateIds.Contains(templateId)))
+                errors.Add("Device Circles can link only to a saved template.");
+            ValidateLayout(profile.RingSlots, errors);
             if (profile.DirectionalCircle is { } directions)
             {
                 if (profile.DeviceKey is null) errors.Add("Quick gestures require a device profile.");
@@ -120,7 +135,13 @@ public static class SettingsValidator
         return errors;
     }
 
-    private static void ValidateRing(List<RingSlot> slots, int depth, HashSet<RingSlot> visited, List<string> errors)
+    internal static void ValidateLayout(IReadOnlyList<RingSlot>? slots, List<string> errors)
+    {
+        if (slots is not { Count: 8 }) errors.Add("Action Ring must contain eight segments.");
+        else ValidateRing(slots, 0, new HashSet<RingSlot>(ReferenceEqualityComparer.Instance), errors);
+    }
+
+    private static void ValidateRing(IReadOnlyList<RingSlot> slots, int depth, HashSet<RingSlot> visited, List<string> errors)
     {
         if (depth > RingNavigation.MaximumFolderDepth) { errors.Add("The ring supports at most two folder levels."); return; }
         foreach (var slot in slots)
@@ -174,6 +195,8 @@ public static class SettingsValidator
             errors.Add("An absolute .exe path is required to launch an application.");
         if (action.Arguments is null || action.Arguments.Length > 8_192 || action.Arguments.Contains('\0'))
             errors.Add("Application arguments are invalid or too long.");
+        if (action.Kind == ActionKind.OpenBrowserSite && (!BrowserCircles.IsKnownPage(action.ApplicationPath) || !string.IsNullOrEmpty(action.Arguments)))
+            errors.Add("Choose a supported browser site.");
         if (action.Kind == ActionKind.OpenResource && !IsOpenResource(action.ApplicationPath))
             errors.Add("Choose an absolute file/folder path, an https/http URL, or a Windows Settings URI.");
         if (action.Kind == ActionKind.SelectCircleProfile && (!Guid.TryParse(action.Arguments, out var target) || target == Guid.Empty))
@@ -191,6 +214,8 @@ public static class SettingsValidator
             errors.Add("Choose a shortcut, application, or file.");
         if (action.Kind == ActionKind.LaunchApplication && !string.IsNullOrEmpty(action.Arguments))
             errors.Add("Application actions in My Actions do not accept command-line arguments.");
+        if (action.Kind == ActionKind.OpenBrowserSite && (!BrowserCircles.IsKnownPage(action.ApplicationPath) || !string.IsNullOrEmpty(action.Arguments)))
+            errors.Add("Choose a supported browser site.");
         if (action.Kind == ActionKind.OpenResource && !IsAbsolutePath(action.ApplicationPath))
             errors.Add("Choose an absolute file path.");
         ValidateRing([slot], 0, new HashSet<RingSlot>(ReferenceEqualityComparer.Instance), errors);

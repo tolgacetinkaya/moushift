@@ -7,6 +7,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <ProjectReference Include="..\Clickloom.Core\Clickloom.Core.csproj" />
   </ItemGroup>
 </Project>

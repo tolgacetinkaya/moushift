@@ -4,6 +4,10 @@ using System.Text.Json.Nodes;
 var tests = new (string Name, Action Run)[]
 {
     ("application Circle creation preserves drafts, mouse scope, triggers and persistence", ApplicationProfileChecks.Run),
+    ("Circle library applies local layouts atomically and preserves scope across restarts", CircleLibraryPersistence),
+    ("Browser Circles follow mouse and foreground, with scoped actions and portable sites", BrowserProfileChecks),
+    ("Built-in app layouts round-trip without changing the meaning of shared shortcuts", AppTemplateIdentity),
+    ("Circle library maps navigation to each mouse and rolls back invalid targets", CircleLibraryNavigation),
     ("learning requires repeated transitions from the selected device after arming", LearnInputSession),
     ("learned positions and independent input identities survive restart", LearnedPersistence),
     ("relearning preserves assignments and validation rejects invalid positions and cross-mouse bindings", LearnedValidation),
@@ -643,6 +647,186 @@ static void LearnedValidation()
     saved.LearnedControls[0].X = double.NaN; Require(SettingsValidator.Validate(saved).Count > 0, "NaN position accepted."); saved.LearnedControls[0].X = 2; Require(SettingsValidator.Validate(saved).Count > 0, "Off-artwork position accepted."); saved.LearnedControls[0].X = .4;
     saved.Profiles.Single(p => p.Id == b.Id).LearnedBindings.Add(new() { ControlId = control.Id }); Require(SettingsValidator.Validate(saved).Count > 0, "Another mouse used a learned input.");
 }
+static void CircleLibraryPersistence() => WithStore((store, _) =>
+{
+    var settings = AppSettings.CreateDefault();
+    var a = ProfileResolver.CreateDeviceDefault("A", "Mouse A");
+    var b = ProfileResolver.CreateDeviceDefault("B", "Mouse B");
+    var untouched = ProfileResolver.CreateDeviceDefault("C", "Mouse C");
+    settings.Profiles.AddRange([a, b, untouched]);
+    string office = @"C:\Office\WINWORD.EXE";
+    var word = ApplicationCircleProfiles.GetOrCreate(settings, a.DeviceKey!, office, "Word");
+    a.Bindings.Single(x => x.Input == MouseControl.MiddleButton).Action = new() { Kind = ActionKind.Ring };
+    b.Bindings.Single(x => x.Input == MouseControl.XButton1).Action = new() { Kind = ActionKind.Shortcut, KeyCode = 9, Modifiers = KeyModifiers.Alt };
+    b.Bindings.Single(x => x.Input == MouseControl.MiddleButton).Action = new() { Kind = ActionKind.Ring };
+    word.Bindings.Single(x => x.Input == MouseControl.RightButton).Action = new() { Kind = ActionKind.Disabled };
+    word.RingSlots[0] = new() { Name = "Work", Kind = RingSlotKind.Folder, Outline = new() { Thickness = 4, Colors = ["#001122"] },
+        Children = [new() { Name = "Text", Action = new() { Kind = ActionKind.Text, Text = "Local text" } }] };
+    var template = CircleLibrary.SaveTemplate(settings, "  Writing  ", word.Id);
+    Require(template.Name == "Writing" && template.ApplicationPath == office && word.CircleTemplateId is null, "Saving silently linked or changed the source.");
+    var before = System.Text.Json.JsonSerializer.Serialize(untouched);
+    CircleLibrary.Apply(settings, template.RingSlots, template.Id, [("A", "Mouse A"), ("B", "Mouse B")], office);
+    store.Save(settings);
+    var load = store.Load();
+    Require(load.Warning is null, "Could not reload templates.");
+    settings = load.Settings;
+    template = settings.CircleTemplates.Single();
+    var linked = settings.Profiles.Where(p => p.CircleTemplateId == template.Id).ToArray();
+    Require(linked.Length == 2 && linked.All(p => p.ApplicationPath == office && p.RingSlots[0].Children[0].Action.Text == "Local text"
+        && p.RingSlots[0].Outline!.Colors.Single() == "#001122"), "Local template data was omitted.");
+    Require(linked.Single(p => p.DeviceKey == "A").Bindings.Single(x => x.Input == MouseControl.RightButton).Action.Kind == ActionKind.Disabled, "Existing app button was reset.");
+    var resolved = ProfileResolver.ResolveDeviceInput(settings, office, "B")!;
+    Require(resolved.Bindings.Single(x => x.Input == MouseControl.XButton1).Action.Modifiers == KeyModifiers.Alt
+        && resolved.Bindings.Single(x => x.Input == MouseControl.MiddleButton).Action.Kind == ActionKind.Ring, "New app Circle changed working buttons.");
+    Require(System.Text.Json.JsonSerializer.Serialize(settings.Profiles.Single(p => p.Id == untouched.Id)) == before, "Unselected mouse changed.");
+    var independent = linked.Single(p => p.DeviceKey == "B");
+    independent.CircleTemplateId = null;
+    var edited = template.RingSlots.Select(s => s.DeepClone()).ToList();
+    edited[0].Outline!.Colors[0] = "#ABCDEF";
+    CircleLibrary.UpdateTemplate(settings, template.Id, edited);
+    Require(linked.Single(p => p.DeviceKey == "A").RingSlots[0].Outline!.Colors[0] == "#ABCDEF"
+        && independent.RingSlots[0].Outline!.Colors[0] == "#001122", "Template update crossed its linked scopes.");
+    var clone = settings.DeepClone();
+    clone.CircleTemplates[0].RingSlots[0].Children.Clear();
+    Require(settings.CircleTemplates[0].RingSlots[0].Children.Count == 1, "Cloned template shared its folders.");
+    clone.Profiles.Single(p => p.DeviceKey == "A" && p.ApplicationPath == office).CircleTemplateId = Guid.NewGuid();
+    Require(SettingsValidator.Validate(clone).Count > 0, "Dangling template link accepted.");
+
+    var legacy = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+    legacy.Remove("CircleTemplates");
+    foreach (var p in legacy["Profiles"]!.AsArray()) p!.AsObject().Remove("CircleTemplateId");
+    File.WriteAllText(store.FilePath, legacy.ToJsonString());
+    load = store.Load();
+    Require(load.Warning is null && load.Settings.CircleTemplates.Count == 0
+        && load.Settings.Profiles.All(p => p.CircleTemplateId is null), "Legacy settings require migration.");
+});
+
+static void BrowserProfileChecks()
+{
+    var settings = AppSettings.CreateDefault();
+    var a = ProfileResolver.CreateDeviceDefault("A", "Mouse A");
+    var b = ProfileResolver.CreateDeviceDefault("B", "Mouse B");
+    settings.Profiles.AddRange([a, b]);
+    a.Bindings.Single(x => x.Input == MouseControl.MiddleButton).Action.Kind = ActionKind.Ring;
+    a.Bindings.Single(x => x.Input == MouseControl.XButton1).Action = new() { Kind = ActionKind.Shortcut, KeyCode = 9, Modifiers = KeyModifiers.Alt };
+    string[] paths = [@"C:\Chrome\chrome.exe", @"C:\Edge\msedge.exe", @"C:\Firefox\firefox.exe", @"C:\Brave\brave.exe",
+        @"C:\Opera\opera.exe", @"C:\Opera GX\opera.exe"];
+    foreach (string path in paths)
+    {
+        var kind = BrowserCircles.Identify(path)!.Value;
+        var profile = ApplicationCircleProfiles.GetOrCreate(settings, "A", path, kind.ToString());
+        profile.RingSlots = CircleLayoutTransfer.CreateTemplate(kind);
+        string window = path.EndsWith("opera.exe") ? path.Replace("opera.exe", @"140.0.6074.48\opera.exe") : path;
+        var resolved = ProfileResolver.ResolveDeviceInput(settings, window, "A")!;
+        Require(resolved.Id == profile.Id && ProfileResolver.ResolveCircle(settings, window, "B") == b
+            && resolved.Bindings.Single(x => x.Input == MouseControl.MiddleButton).Action.Kind == ActionKind.Ring
+            && resolved.Bindings.Single(x => x.Input == MouseControl.XButton1).Action.Modifiers == KeyModifiers.Alt, "Wrong mouse, browser or inherited assignments.");
+        var bookmarks = resolved.RingSlots[4].Action;
+        Require(bookmarks.KeyCode == (kind is CircleTemplate.Opera or CircleTemplate.OperaGX ? 0x42 : 0x4F)
+            && bookmarks.Modifiers == (KeyModifiers.Control | KeyModifiers.Shift), $"Wrong {kind} bookmarks shortcut.");
+        Require(ApplicationCircleProfiles.GetOrCreate(settings, "A", window, "Existing").Id == profile.Id, "Duplicate version-specific browser profile.");
+        var actions = CircleLayoutTransfer.ApplicationActions(path).ToArray();
+        string expected = kind switch
+        {
+            CircleTemplate.Chrome => "chrome.searchTabs", CircleTemplate.Edge => "edge.readAloud",
+            CircleTemplate.Firefox => "firefox.screenshot", CircleTemplate.Brave => "brave.shields",
+            CircleTemplate.Opera => "opera.snapshot", _ => "gx.control"
+        };
+        Require(profile.RingSlots[7].DefinitionId == expected && actions.Any(a => a.Id == expected), $"Missing {kind} signature action.");
+        Require(actions.Count(a => a.Category == "Work sites") == 3 && !actions.Any(a => a.Id is "sidebar.gmail" or "sidebar.github" or "sidebar.drive")
+            && !actions.Any(a => a.Category == "Teams meeting"), "Work sites or Teams actions offered in the wrong category.");
+        Require(BrowserCircles.CanOpen(kind, BrowserCircles.BraveShields) == (kind == CircleTemplate.Brave), "Shields route escaped Brave.");
+        Require(actions.Count(x => x.Category == "Social sites") == 7 && actions.Any(x => x.Id == "gx.control") == (kind == CircleTemplate.OperaGX),
+            "Browser-specific actions offered in the wrong context.");
+    }
+    Require(!CircleLayoutTransfer.BrowserActions(null).Any() && !CircleLayoutTransfer.BrowserActions(@"C:\Word\winword.exe").Any(),
+        "Browser options leaked into a general or non-browser Circle.");
+    var teams = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Teams);
+    var meetingActions = CircleLayoutTransfer.ApplicationActions(@"C:\MSTeams\ms-teams.exe").Select(a => a.Id).ToHashSet();
+    Require(teams.Where((a, i) => i % 2 == 0).Select(a => a.Action.KeyCode).SequenceEqual([0x4D, 0x4B, 0x4F, 0x45])
+        && teams.Where((a, i) => i % 2 == 0).All(a => a.Action.Modifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+        && teams.Where((a, i) => i % 2 == 1).All(a => a.Action.Kind == ActionKind.Disabled)
+        && meetingActions.SetEquals(teams.Where(a => a.Action.Kind == ActionKind.Shortcut).Select(a => a.DefinitionId))
+        && !CircleLayoutTransfer.ApplicationActions(null).Any(), "Teams actions escaped their scope or changed meeting positions.");
+    var slots = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Edge);
+    var site = BrowserCircles.Sites[0].Create();
+    slots[0] = CircleCatalog.Actions.Single(a => a.Id == "circle.folder").Create();
+    slots[0].Children.Add(site);
+    var exported = CircleLayoutTransfer.Export(slots);
+    var restored = CircleLayoutTransfer.Read(new MemoryStream(exported.Content));
+    Require(exported.OmittedActions == 0 && restored.Slots[0].Children[0].Icon == site.Icon
+        && restored.Slots[0].Children[0].Action.Kind == ActionKind.OpenBrowserSite, "Lost social action in a shared folder.");
+    site.Action.ApplicationPath = "javascript:alert(1)";
+    Require(CircleLayoutTransfer.Export(slots).OmittedActions == 1 && !BrowserCircles.CanOpen(CircleTemplate.Edge, site.Action.ApplicationPath)
+        && !BrowserCircles.CanOpen(CircleTemplate.Edge, BrowserCircles.GXControl)
+        && !BrowserCircles.CanOpen(CircleTemplate.Word, "https://x.com/"), "Accepted an out-of-scope destination.");
+}
+
+static void AppTemplateIdentity()
+{
+    foreach (var preset in Enum.GetValues<CircleTemplate>())
+    {
+        var slots = CircleLayoutTransfer.CreateTemplate(preset);
+        var exported = CircleLayoutTransfer.Export(slots);
+        var restored = CircleLayoutTransfer.Read(new MemoryStream(exported.Content));
+        Require(slots.Count == 8 && exported.OmittedActions == 0 && restored.OmittedActions == 0
+            && restored.Slots.Select(s => s.DefinitionId).SequenceEqual(slots.Select(s => s.DefinitionId)), $"Lost action identity in {preset}.");
+    }
+    foreach (var preset in new[] { CircleTemplate.Codex, CircleTemplate.Claude, CircleTemplate.Grok, CircleTemplate.Kimi, CircleTemplate.ZCode })
+    {
+        var slots = CircleLayoutTransfer.CreateTemplate(preset);
+        bool nativeVoice = preset is CircleTemplate.Codex or CircleTemplate.ZCode;
+        Require(slots[0].Action.Kind == ActionKind.Shortcut && slots[0].Action.KeyCode == (nativeVoice ? 0x44 : 0x48)
+            && slots[0].Action.Modifiers == (nativeVoice ? KeyModifiers.Control | KeyModifiers.Shift : KeyModifiers.Windows),
+            $"Wrong dictation shortcut at twelve o'clock in {preset}.");
+        var right = slots[2].Action;
+        if (preset == CircleTemplate.Grok)
+        {
+            Require(right.Kind == ActionKind.OpenResource && right.ApplicationPath == "https://grok.com/", "Wrong Grok destination.");
+            right.ApplicationPath = "https://example.org/private";
+            Require(CircleLayoutTransfer.Export(slots).OmittedActions == 1, "Export accepted an edited Grok URL.");
+        }
+        else Require(right.Kind == ActionKind.Shortcut && right.KeyCode == (preset == CircleTemplate.Kimi ? 0x4B : 0x4E)
+            && right.Modifiers == KeyModifiers.Control, $"Wrong new conversation or task shortcut at three o'clock in {preset}.");
+    }
+    var tab = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Codex)[1];
+    Require(tab.Name == "New browser tab" && tab.Action.KeyCode == 0x54 && tab.Action.Modifiers == KeyModifiers.Control,
+        "Codex lost its internal browser tab shortcut.");
+    var comment = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Word).Single(s => s.DefinitionId == "word.comment");
+    comment.Name = "Razer comment";
+    Require(CircleLayoutTransfer.NativeOfficeCommand(comment) == "word.comment", "Renaming an old Word action broke native dispatch.");
+    comment.Action.KeyCode = 0x4E;
+    Require(CircleLayoutTransfer.NativeOfficeCommand(comment) is null, "Overrode a user-edited Word shortcut.");
+    comment.Action.KeyCode = 0x4D;
+    comment.DefinitionId = "keyboard.shortcut";
+    Require(CircleLayoutTransfer.NativeOfficeCommand(comment) is null, "Hijacked a matching custom shortcut.");
+    var page = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Word);
+    page[0] = comment;
+    Require(CircleLayoutTransfer.Read(new MemoryStream(CircleLayoutTransfer.Export(page).Content)).Slots[0].DefinitionId != "word.comment",
+        "Export silently converted a keyboard shortcut into an Office command.");
+}
+
+static void CircleLibraryNavigation()
+{
+    var settings = AppSettings.CreateDefault();
+    var a = ProfileResolver.CreateDeviceDefault("A", "Mouse A");
+    var b = ProfileResolver.CreateDeviceDefault("B", "Mouse B");
+    settings.Profiles.AddRange([a, b]);
+    string app = @"C:\Office\EXCEL.EXE";
+    var aExcel = ApplicationCircleProfiles.GetOrCreate(settings, "A", app, "Excel");
+    var bExcel = ApplicationCircleProfiles.GetOrCreate(settings, "B", app, "Excel");
+    a.RingSlots[0] = new() { Name = "Go to Excel", Action = new() { Kind = ActionKind.SelectCircleProfile, Arguments = aExcel.Id.ToString() } };
+    var template = CircleLibrary.SaveTemplate(settings, "Navigation", a.Id);
+    var before = System.Text.Json.JsonSerializer.Serialize(settings);
+    bool rejected = false;
+    try { CircleLibrary.Apply(settings, template.RingSlots, template.Id, [("B", "Mouse B"), ("C", "Mouse C")], null); }
+    catch (InvalidOperationException) { rejected = true; }
+    Require(rejected && System.Text.Json.JsonSerializer.Serialize(settings) == before, "Unresolvable batch left a partial write.");
+    CircleLibrary.Apply(settings, template.RingSlots, template.Id, [("B", "Mouse B")], null);
+    Require(settings.Profiles.Single(p => p.Id == b.Id).RingSlots[0].Action.Arguments == bExcel.Id.ToString()
+        && template.RingSlots[0].Action.Arguments == aExcel.Id.ToString(), "Template navigation crossed mouse identities.");
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);

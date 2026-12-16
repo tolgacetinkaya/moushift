@@ -67,6 +67,8 @@ if (args.Contains("--hid-inventory"))
 // by the native service, without starting hooks or injecting keyboard/mouse input.
 var tests = new (string Name, Action Run)[]
 {
+    ("browser navigation launches only the active browser with its fixed destination", BrowserLaunchChecks),
+    ("native Office commands reject unknown actions and stale targets", NativeOfficeGuards),
     ("application catalog rejects command lines and merges by executable identity", ApplicationCatalogChecks.Run),
     ("middle gate isolates Circle and native cycles for two mice", MiddleGateIsolation),
     ("middle gate preserves native holds across concurrent mice and pause", MiddleGateHolds),
@@ -971,4 +973,40 @@ static void OwnWindowEditing()
     action.Modifiers = KeyModifiers.Control;
     Require(OwnWindowPolicy.ShouldBypass(true, MouseControl.XButton1, action, false), "A regular editing shortcut gained an unintended exception.");
     Require(OwnWindowPolicy.ShouldBypass(true, MouseControl.XButton1, null, false), "An unassigned side button gained an exception.");
+}
+
+static void BrowserLaunchChecks()
+{
+    const string youtube = "https://www.youtube.com/";
+    string[] browsers = [@"C:\Opera GX\140.0.6074.48\opera.exe", @"C:\Opera\opera.exe", @"C:\Firefox\firefox.exe",
+        @"C:\Chrome\chrome.exe", @"C:\Edge\msedge.exe", @"C:\Brave\brave.exe"];
+    foreach (string path in browsers)
+    {
+        var launch = MouseRemappingService.BrowserLaunch(path, youtube);
+        string[] args = path.EndsWith("firefox.exe") ? ["-new-tab", youtube] : [youtube];
+        if (launch is null || launch.UseShellExecute || launch.FileName != path || !launch.ArgumentList.SequenceEqual(args))
+            throw new InvalidOperationException("Incorrect browser or native navigation arguments.");
+    }
+    if (MouseRemappingService.BrowserLaunch(browsers[0], BrowserCircles.GXControl) is not null
+        || MouseRemappingService.BrowserLaunch(browsers[1], BrowserCircles.GXControl) is not null
+        || MouseRemappingService.BrowserLaunch(browsers[0], BrowserCircles.OperaShortcuts) is not null
+        || MouseRemappingService.BrowserLaunch(browsers[0], "--new-window") is not null
+        || MouseRemappingService.BrowserLaunch("opera.exe", youtube) is not null
+        || MouseRemappingService.BrowserLaunch(@"C:\Other\app.exe", youtube) is not null)
+        throw new InvalidOperationException("Browser route escaped its allowed destination or executable.");
+    Require(MouseRemappingService.BrowserLaunch(browsers[5], BrowserCircles.BraveShields) is null, "Tried to navigate to a native Shields panel.");
+    Require(BrowserPanels.OpenBraveShields(0, () => true).Contains("cancelled")
+        && BrowserPanels.OpenBraveShields(123, () => false).Contains("cancelled"), "Missing or stale Brave target was accepted.");
+    Require(BrowserPanels.OpenGXControl(0, () => true).Contains("cancelled"), "Missing GX target was accepted.");
+    Require(BrowserPanels.OpenGXControl(123, () => false).Contains("cancelled"), "Stale GX target was accepted.");
+}
+
+static void NativeOfficeGuards()
+{
+    foreach (var command in new[] { "word.comment", "word.copyFormat", "word.pasteFormat", "excel.pasteValues" })
+    {
+        Require(NativeOfficeCommands.Execute(command, 0, () => true).Contains("cancelled"), "Missing Office target was accepted.");
+        Require(NativeOfficeCommands.Execute(command, 123, () => false).Contains("cancelled"), "Stale Office target was accepted.");
+    }
+    Require(NativeOfficeCommands.Execute("arbitrary", 123, () => true).StartsWith("Unknown"), "Unknown Office command was accepted.");
 }

@@ -52,6 +52,10 @@ try {
     }
     dotnet src\Clickloom.App\bin\Release\net10.0-windows\Moushift.dll --render-devices (Join-Path $clickloomRoot 'docs/ui-0142/compact-dark.png') --design-fixture --compact --collapsed-nav --edit-circle --theme=dark
     if ($LASTEXITCODE -ne 0) { throw 'Collapsed compact Circle workspace failed.' }
+    foreach ($libraryTheme in @('light', 'dark')) {
+        dotnet src\Clickloom.App\bin\Release\net10.0-windows\Moushift.dll --render-devices (Join-Path $clickloomRoot ('.local/circles-' + $libraryTheme + '.png')) --design-fixture --verify-circles --show-circles --compact ('--theme=' + $libraryTheme)
+        if ($LASTEXITCODE -ne 0) { throw 'Circle library verification failed.' }
+    }
     if ($InteractiveUi) {
         dotnet src\Clickloom.App\bin\Release\net10.0-windows\Moushift.dll --render-preview (Join-Path $clickloomRoot 'docs\clickloom-preview.png') --verify-ui --theme=light
         if ($LASTEXITCODE -ne 0) { throw 'WPF editor verification failed.' }
