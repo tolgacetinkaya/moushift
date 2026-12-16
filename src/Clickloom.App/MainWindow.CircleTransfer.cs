@@ -21,7 +21,8 @@ public partial class MainWindow
     private void ApplyCircleTemplate_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedCircleLayoutProfile() is not { } profile
-            || CircleTemplateList.SelectedItem is not CirclePreset preset) return;
+            || CircleTemplateList.SelectedItem is not CirclePreset preset
+            || !preset.CanApplyTo(profile.ApplicationPath)) return;
 
         var slots = CircleLayoutTransfer.CreateTemplate(preset.Kind);
         if (ConfirmCircleReplacement(profile, $"Apply the {preset.Title} template?", slots, null, "Apply template"))

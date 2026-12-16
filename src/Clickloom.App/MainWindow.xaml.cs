@@ -50,8 +50,6 @@ public partial class MainWindow : Window
     {
         _previewOnly = previewOnly;
         InitializeComponent();
-        CircleTemplateList.ItemsSource = BuiltInPresets;
-        CircleTemplateList.SelectedIndex = 0;
         Title = "Moushift · " + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         AboutVersionText.Text = Title + " · Windows";
         ThemeCombo.ItemsSource = ThemeManager.Choices; ThemeCombo.SelectedValue = ThemeManager.Current;
@@ -521,7 +519,12 @@ public partial class MainWindow : Window
         bool loading = _loading; _loading = true;
         AutoSwitchCheck.IsChecked = _settings.Profiles.FirstOrDefault(p => p.DeviceKey == profile.DeviceKey && p.ApplicationPath is null)?.AutoSwitchApplications ?? _settings.AutoSwitchProfiles;
         _loading = loading;
-        string target = string.IsNullOrWhiteSpace(profile.ApplicationPath) ? "All applications" : Path.GetFileName(profile.ApplicationPath);
+        var presets = BuiltInPresets.Where(p => p.CanApplyTo(profile.ApplicationPath)).ToArray();
+        if (!CircleTemplateList.Items.OfType<CirclePreset>().SequenceEqual(presets))
+        {
+            CircleTemplateList.ItemsSource = presets;
+            CircleTemplateList.SelectedIndex = 0;
+        }
         ProfileContext.Text = profile.ApplicationPath is null ? "Default settings for this mouse."
             : $"Settings for {profile.Name} on this mouse. Open Edit Circle to customize its menu.";
         ScopeLabel.Text = profile.DeviceKey is null ? "Shared profile" : "Device-specific profile";

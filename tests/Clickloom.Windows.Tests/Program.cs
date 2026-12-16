@@ -68,6 +68,7 @@ if (args.Contains("--hid-inventory"))
 var tests = new (string Name, Action Run)[]
 {
     ("browser navigation launches only the active browser with its fixed destination", BrowserLaunchChecks),
+    ("Grok uses the active browser without rewriting saved or custom links", GrokBrowserChecks),
     ("native Office commands reject unknown actions and stale targets", NativeOfficeGuards),
     ("application catalog rejects command lines and merges by executable identity", ApplicationCatalogChecks.Run),
     ("middle gate isolates Circle and native cycles for two mice", MiddleGateIsolation),
@@ -999,6 +1000,33 @@ static void BrowserLaunchChecks()
         && BrowserPanels.OpenBraveShields(123, () => false).Contains("cancelled"), "Missing or stale Brave target was accepted.");
     Require(BrowserPanels.OpenGXControl(0, () => true).Contains("cancelled"), "Missing GX target was accepted.");
     Require(BrowserPanels.OpenGXControl(123, () => false).Contains("cancelled"), "Stale GX target was accepted.");
+}
+
+static void GrokBrowserChecks()
+{
+    var slots = CircleLayoutTransfer.CreateTemplate(CircleTemplate.Grok);
+    var request = new RingRequest(Guid.NewGuid(), 123, 2, 3, slots);
+    var invocation = new RingInvocation([2]);
+    var stored = slots[2].Action;
+    Require(RingActionSelection.TryResolve(request, invocation, out var action, out var close)
+        && close && action.Kind == ActionKind.OpenBrowserSite && action.ApplicationPath == "https://grok.com/"
+        && stored.Kind == ActionKind.OpenResource, "The built-in Grok slot did not resolve to a browser action.");
+    foreach (var path in new[] { @"C:\Firefox\firefox.exe", @"C:\Chrome\chrome.exe", @"C:\Edge\msedge.exe",
+        @"C:\Brave\brave.exe", @"C:\Opera\opera.exe", @"C:\Opera GX\opera.exe" })
+    {
+        var launch = MouseRemappingService.BrowserLaunch(path, action.ApplicationPath);
+        Require(launch?.FileName == path && !launch.UseShellExecute && launch.ArgumentList.Last() == "https://grok.com/",
+            "Grok did not use its browser executable.");
+    }
+    Require(MouseRemappingService.BrowserLaunch(@"C:\Other\app.exe", action.ApplicationPath) is null,
+        "An unrelated application accepted Grok.");
+    stored.ApplicationPath = "https://example.org/";
+    Require(RingActionSelection.TryResolve(request, invocation, out action, out _) && action.Kind == ActionKind.OpenResource,
+        "A custom destination was redirected.");
+    stored.ApplicationPath = "https://grok.com/";
+    slots[2].DefinitionId = "open.url";
+    Require(RingActionSelection.TryResolve(request, invocation, out action, out _) && action.Kind == ActionKind.OpenResource,
+        "A manually entered link was redirected.");
 }
 
 static void NativeOfficeGuards()

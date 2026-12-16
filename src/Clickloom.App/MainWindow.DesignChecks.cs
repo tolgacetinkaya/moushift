@@ -94,6 +94,7 @@ public partial class MainWindow
                 if (_settings.Profiles.Count(p => p.ApplicationPath == path && targets.Any(m => m.Key == p.DeviceKey)) != 2)
                     throw new InvalidOperationException("Application template was not scoped to both selected mice.");
             }
+            VerifyPresetScopes(targets[0].Key);
             Console.WriteLine("PASS central Circles: select, save template, apply to two mice, reload, open editor, preserve buttons and scope application profiles.");
         }
         finally
@@ -101,6 +102,32 @@ public partial class MainWindow
             if (!CommitSettings(baseline, "Ready")) throw new InvalidOperationException("Could not restore the fixture.");
             RefreshCircleLibrary();
         }
+    }
+
+    private void VerifyPresetScopes(string deviceKey)
+    {
+        var previous = _editingProfileId;
+        void CheckChoices(string? file, params CircleTemplate[] expected)
+        {
+            _editingProfileId = _settings.Profiles.First(p => p.DeviceKey == deviceKey &&
+                string.Equals(Path.GetFileName(p.ApplicationPath), file, StringComparison.OrdinalIgnoreCase)).Id;
+            UpdateProfileContext();
+            var scoped = CircleTemplateList.Items.OfType<CirclePreset>().Where(p => p.RequiresApplication);
+            if (!scoped.Select(p => p.Kind).SequenceEqual(expected))
+                throw new InvalidOperationException("Device template choices escaped their application scope.");
+        }
+        try
+        {
+            CheckChoices(null);
+            CheckChoices("ms-teams.exe", CircleTemplate.Teams);
+            CheckChoices("firefox.exe", CircleTemplate.Firefox, CircleTemplate.Grok);
+            CheckChoices(null);
+            var grok = BuiltInPresets.Single(p => p.Kind == CircleTemplate.Grok);
+            if (grok.CanApplyTo(null) || grok.CanApplyTo(@"C:\Other\app.exe") || !grok.CanApplyTo(@"C:\Firefox\firefox.exe"))
+                throw new InvalidOperationException("Grok must target a supported browser.");
+            Console.WriteLine("PASS preset scope: general, Teams, Firefox and Grok.");
+        }
+        finally { _editingProfileId = previous; UpdateProfileContext(); }
     }
 
     internal void PrepareDesignButtonEditor()

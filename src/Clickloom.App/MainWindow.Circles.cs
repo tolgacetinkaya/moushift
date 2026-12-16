@@ -15,7 +15,9 @@ public partial class MainWindow
             (BrowserCircles.Identify(path) is { } browser ? Kind == browser :
                 string.Equals(Path.GetFileName(path), Executable, StringComparison.OrdinalIgnoreCase));
 
-        public bool CanApplyTo(string? path) => Executable is not null ? Matches(path) : !RequiresApplication || path is not null;
+        public bool CanApplyTo(string? path) => Kind == CircleTemplate.Grok
+            ? BrowserCircles.Identify(path) is not null
+            : Executable is null || Matches(path);
 
         public bool RequiresApplication => Executable is not null || Kind == CircleTemplate.Grok;
     }
@@ -171,7 +173,7 @@ public partial class MainWindow
     {
         if (LibrarySelection is not { } row) return;
         bool missing = row.Preset?.CanApplyTo(_libraryAppPath) == false;
-        LibraryScope.Text = missing && row.Preset?.Kind == CircleTemplate.Grok ? "Choose the browser you use for Grok (all tabs)" : missing ? $"Choose {row.Title} to continue" : AppLabel(_libraryAppPath);
+        LibraryScope.Text = missing && row.Preset?.Kind == CircleTemplate.Grok ? "Choose Chrome, Edge, Firefox, Brave, Opera or Opera GX for Grok (all tabs)" : missing ? $"Choose {row.Title} to continue" : AppLabel(_libraryAppPath);
         LibraryScope.ToolTip = missing ? row.Preset?.Executable : _libraryAppPath;
         LibraryAllApps.Visibility = row.Preset?.RequiresApplication != true && _libraryAppPath is not null ? Visibility.Visible : Visibility.Collapsed;
         int count = LibraryTargets.Children.OfType<CheckBox>().Count(c => c.IsChecked == true);

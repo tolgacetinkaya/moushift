@@ -13,6 +13,14 @@ internal static class RingActionSelection
             || slot.Kind == RingSlotKind.Command && invocation.Direction != 0) return false;
         close = slot.Kind == RingSlotKind.Command;
         action = close ? slot.Action : invocation.Direction > 0 ? slot.IncreaseAction : slot.DecreaseAction;
+        // Preserve the saved OpenResource format and leave manually edited URLs alone.
+        if (close && slot.Sequence is null && slot.DefinitionId == "grok.open"
+            && action.Kind == ActionKind.OpenResource && action.ApplicationPath == BrowserCircles.Grok
+            && string.IsNullOrEmpty(action.Arguments))
+        {
+            action = action.DeepClone();
+            action.Kind = ActionKind.OpenBrowserSite;
+        }
         return true;
     }
     public static bool CanDispatch(RingRequest request, DispatchStamp stamp, bool enabled, nint foreground) => enabled

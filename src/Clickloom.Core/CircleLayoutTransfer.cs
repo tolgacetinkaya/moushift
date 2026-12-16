@@ -272,7 +272,7 @@ public static class CircleLayoutTransfer
         yield return Shortcut("zcode.models", "Select model", "\uE8FD", 0x4D);
         yield return Shortcut("zcode.workspace", "Open workspace", "\uE8B7", 0x4F);
         yield return new("grok.open", "System Actions", "Open", "Open Grok", "\uE774",
-            new() { Action = new() { Kind = ActionKind.OpenResource, ApplicationPath = "https://grok.com/" } });
+            new() { Action = new() { Kind = ActionKind.OpenResource, ApplicationPath = BrowserCircles.Grok } });
         yield return Shortcut("browser.bookmarks", "Bookmark manager", "\uE734", 0x4F, ctrlShift);
         yield return Shortcut("chrome.searchTabs", "Search tabs", "\uE721", 0x41, ctrlShift);
         yield return Shortcut("chrome.taskManager", "Chrome task manager", "\uE9D9", 0x1B, KeyModifiers.Shift);

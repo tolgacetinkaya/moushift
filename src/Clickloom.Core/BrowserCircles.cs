@@ -47,6 +47,7 @@ public static class BrowserCircles
 
     public const string OperaShortcuts = "opera://settings/keyboardShortcuts";
     public const string GXControl = "opera://gx-control/";
+    public const string Grok = "https://grok.com/";
 
     public const string BraveShields = "brave://shields/";
 
@@ -61,7 +62,7 @@ public static class BrowserCircles
         _ => false
     };
 
-    public static bool IsSite(string? url) => Sites.Any(s => s.Template.Action.ApplicationPath == url);
+    public static bool IsSite(string? url) => url == Grok || Sites.Any(s => s.Template.Action.ApplicationPath == url);
 
     public static string Bookmarks(CircleTemplate browser) => browser switch
     {

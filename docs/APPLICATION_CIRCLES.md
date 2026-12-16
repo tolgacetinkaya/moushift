@@ -45,7 +45,7 @@ The shortcuts use Microsoft Office's Windows defaults for a US keyboard. Custom 
 | Opera GX | Bookmarks, GX Control (RAM and CPU controls) |
 | Codex | Dictation at the top, new chat on the right, and a new built-in browser tab between them |
 | Claude | Windows voice typing at the top and a new chat on the right in Chat mode |
-| Grok (web) | Windows voice typing at the top and Open Grok on the right. Select a browser explicitly. The profile applies to all its tabs. |
+| Grok (web) | Windows voice typing at the top and Open Grok on the right. Choose Chrome, Edge, Firefox, Brave, Opera or Opera GX. The profile applies to all tabs in that browser. The built-in action opens Grok in the active browser. |
 | Kimi | Windows voice typing at the top and New chat on the right in Kimi Chat |
 | ZCode | Voice input at the top, New task on the right, command center, terminal, model menu, sidebar, find and open workspace |
 
