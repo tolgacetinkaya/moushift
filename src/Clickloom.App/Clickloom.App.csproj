@@ -11,11 +11,12 @@
     <ApplicationIcon>Assets/Moushift.ico</ApplicationIcon>
     <AssemblyName>Moushift</AssemblyName>
     <RootNamespace>Clickloom.App</RootNamespace>
-    <Version>0.14.11</Version>
+    <Version>0.14.12</Version>
     <Description>Customize your mouse with per-device profiles and a radial shortcut menu.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets/*.png" />
+    <Resource Include="Assets/Sites/*.png" />
     <ProjectReference Include="../Clickloom.Core/Clickloom.Core.csproj" />
     <ProjectReference Include="../Clickloom.Windows/Clickloom.Windows.csproj" />
     <Using Remove="System.Windows.Forms" />

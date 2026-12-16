@@ -2,6 +2,40 @@ namespace Clickloom.Core;
 
 public static class ProfileResolver
 {
+    public static bool SameApplication(string? first, string? second) => BrowserCircles.SameApplication(first, second)
+        || (PackagedTeamsIdentity(first) is { } identity
+            && string.Equals(identity, PackagedTeamsIdentity(second), StringComparison.OrdinalIgnoreCase));
+
+    // A Teams MSIX update changes the version segment while retaining the store, architecture and publisher.
+    private static string? PackagedTeamsIdentity(string? path)
+    {
+        if (path?.EndsWith(@"\ms-teams.exe", StringComparison.OrdinalIgnoreCase) != true) return null;
+        var package = Path.GetDirectoryName(path);
+        if (Path.GetFileName(package)?.Split('_') is not [var name, var version, var architecture, "", var publisher]
+            || !string.Equals(name, "MSTeams", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(publisher, "8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase)
+            || architecture.ToLowerInvariant() is not ("x86" or "x64" or "arm64" or "neutral")
+            || !Version.TryParse(version, out var parsed) || parsed.Revision < 0) return null;
+
+        var store = Path.GetDirectoryName(package);
+        if (store is null || Path.GetPathRoot(store) is not { Length: 3 } drive) return null;
+        if (!string.Equals(store, Path.Combine(drive, "Program Files", "WindowsApps"), StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(store, Path.Combine(drive, "WindowsApps"), StringComparison.OrdinalIgnoreCase)) return null;
+        return Path.Combine(store, architecture);
+    }
+
+    public static MappingProfile? FindApplication(IEnumerable<MappingProfile> profiles, string? path)
+    {
+        if (path is null) return null;
+        MappingProfile? matchingInstall = null;
+        foreach (var profile in profiles)
+        {
+            if (string.Equals(profile.ApplicationPath, path, StringComparison.OrdinalIgnoreCase)) return profile;
+            if (matchingInstall is null && SameApplication(profile.ApplicationPath, path)) matchingInstall = profile;
+        }
+        return matchingInstall;
+    }
+
     public static MappingProfile? ResolveCircle(AppSettings settings, string? foregroundExecutable, string? deviceKey)
     {
         if (string.IsNullOrWhiteSpace(deviceKey)) return null;
@@ -9,7 +43,7 @@ public static class ProfileResolver
         var general = profiles.FirstOrDefault(p => p.ApplicationPath is null);
         if (general is null) return null;
         if (general.CircleAutoSwitch ?? general.AutoSwitchApplications ?? settings.AutoSwitchProfiles)
-            return profiles.FirstOrDefault(p => p.ApplicationPath is not null && string.Equals(p.ApplicationPath, foregroundExecutable, StringComparison.OrdinalIgnoreCase)) ?? general;
+            return FindApplication(profiles, foregroundExecutable) ?? general;
         return profiles.FirstOrDefault(p => p.Id == general.ManualCircleProfileId) ?? general;
     }
 
@@ -32,7 +66,9 @@ public static class ProfileResolver
         if (mapping is null) return null;
         var effective = mapping.DeepClone();
         effective.Bindings = Enum.GetValues<MouseControl>().Select(c => new ButtonBinding { Input = c, Action = ResolveDeviceBinding(settings, mapping, c).DeepClone() }).ToList();
-        effective.RingSlots = (ResolveCircle(settings, executable, deviceKey) ?? mapping).RingSlots.Select(s => s.DeepClone()).ToList();
+        var circle = ResolveCircle(settings, executable, deviceKey) ?? mapping;
+        effective.RingSlots = circle.RingSlots.Select(s => s.DeepClone()).ToList();
+        effective.DirectionalCircle = circle.DirectionalCircle;
         return effective;
     }
     public static MappingProfile? ResolveDeviceOnly(AppSettings settings, string? foregroundExecutable, string? deviceKey)
@@ -42,7 +78,7 @@ public static class ProfileResolver
         var defaults = profiles.FirstOrDefault(p => p.ApplicationPath is null);
         if ((defaults?.AutoSwitchApplications ?? settings.AutoSwitchProfiles) && !string.IsNullOrWhiteSpace(foregroundExecutable))
         {
-            var application = profiles.FirstOrDefault(p => string.Equals(p.ApplicationPath, foregroundExecutable, StringComparison.OrdinalIgnoreCase));
+            var application = FindApplication(profiles, foregroundExecutable);
             if (application is not null) return application;
         }
         return defaults;
@@ -64,15 +100,10 @@ public static class ProfileResolver
         var profiles = settings.Profiles ?? [];
         if (settings.AutoSwitchProfiles && !string.IsNullOrWhiteSpace(foregroundExecutable))
         {
-            var deviceApplication = !string.IsNullOrWhiteSpace(deviceKey) ? profiles.FirstOrDefault(profile => profile is not null
-                && string.Equals(profile.DeviceKey, deviceKey, StringComparison.Ordinal)
-                && string.Equals(profile.ApplicationPath, foregroundExecutable, StringComparison.OrdinalIgnoreCase)) : null;
+            var deviceApplication = !string.IsNullOrWhiteSpace(deviceKey)
+                ? FindApplication(profiles.Where(p => p is not null && p.DeviceKey == deviceKey), foregroundExecutable) : null;
             if (deviceApplication is not null) return deviceApplication;
-            var application = profiles.FirstOrDefault(profile => profile is not null
-                && profile.DeviceKey is null
-                && !string.IsNullOrWhiteSpace(profile.ApplicationPath)
-                && string.Equals(profile.ApplicationPath, foregroundExecutable,
-                    StringComparison.OrdinalIgnoreCase));
+            var application = FindApplication(profiles.Where(p => p is not null && p.DeviceKey is null), foregroundExecutable);
             if (application is not null) return application;
         }
         if (!string.IsNullOrWhiteSpace(deviceKey))

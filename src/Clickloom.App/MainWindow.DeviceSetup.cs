@@ -21,7 +21,7 @@ public partial class MainWindow
         bool driverless = _service?.HasDriverlessCircleSources == true;
         SetupStatusTitle.Text = ready ? "Your mice have separate input sources" : driverless ? "Click Circle is ready without a driver" : "Waiting for a mouse connection";
         SetupStatusDescription.Text = ready ? "Profiles are isolated by mouse. A mouse with no profile keeps its normal buttons."
-            : driverless ? "Assign Click Circle or Task View to a standard mouse button, then choose Enable Circle. An assigned middle click runs the action in place of its normal click. Other standard buttons also keep their normal behavior."
+            : driverless ? "Apply a Back or Forward keyboard shortcut to replace its normal click. You can also assign Click Circle or Task View to a standard button. Use Mouse actions in the top bar to turn assignments on or off."
             : capturing ? "Input support is running, but no mouse has a verified input source. Assignments stay off until a source is matched. Your profiles are saved."
             : "Connect a mouse and wait for Windows input observation. Driverless Click Circle needs no library or driver installation. Exclusive button remapping is a separate optional feature.";
         SetupBackendState.Text = ready ? "Exclusive input ready" : driverless ? "Driverless Circle ready" : capturing ? "No verified source" : "Waiting for mouse";
@@ -37,6 +37,7 @@ public partial class MainWindow
         if (dialog.ShowDialog() != true) return;
         var next = _settings.DeepClone(); var target = next.Profiles.Single(p => p.Id == _editingProfileId);
         target.Bindings = previous.Bindings.Select(b => b.DeepClone()).ToList();
+        target.CircleTemplateId = null;
         target.RingSlots = previous.RingSlots.Select(s => s.DeepClone()).ToList();
         target.AuxiliaryKeys.Clear();
         if (CommitSettings(next, "Previous assignments imported for " + _selectedDevice?.Name)) RefreshBindings();

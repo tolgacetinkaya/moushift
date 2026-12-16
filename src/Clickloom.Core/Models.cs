@@ -9,7 +9,7 @@ public enum MouseControl
 }
 
 // TaskView is retained for the editor choice and to read the first preview's settings.
-public enum ActionKind { Passthrough, Disabled, Shortcut, MouseButton, Text, LaunchApplication, Ring, OpenResource, SelectCircleProfile, ToggleCircleAdapt, TaskView }
+public enum ActionKind { Passthrough, Disabled, Shortcut, MouseButton, Text, LaunchApplication, Ring, OpenResource, SelectCircleProfile, ToggleCircleAdapt, TaskView, OpenBrowserSite }
 
 [Flags]
 public enum KeyModifiers { None = 0, Control = 1, Alt = 2, Shift = 4, Windows = 8 }
@@ -69,6 +69,14 @@ public sealed class AuxiliaryKeyBinding
     public AuxiliaryKeyBinding DeepClone() => new() { VirtualKey = VirtualKey, Action = Action.DeepClone() };
 }
 
+public sealed record DirectionalShortcut(int KeyCode, KeyModifiers Modifiers)
+{
+    public InputAction ToAction() => new() { Kind = ActionKind.Shortcut, KeyCode = KeyCode, Modifiers = Modifiers };
+}
+
+public sealed record DirectionalCircleSettings(DirectionalShortcut? Left, DirectionalShortcut? Right,
+    DirectionalShortcut? Up, DirectionalShortcut? Down);
+
 public sealed class MappingProfile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -79,9 +87,14 @@ public sealed class MappingProfile
     public bool? AutoSwitchApplications { get; set; }
     public bool? CircleAutoSwitch { get; set; }
     public Guid? ManualCircleProfileId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DirectionalCircleSettings? DirectionalCircle { get; set; }
     public bool InheritCircleTrigger { get; set; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CircleTemplateId { get; set; }
     public List<RingSlot> RingSlots { get; set; } = RingDefaults.Create();
     public List<ButtonBinding> Bindings { get; set; } = [];
+    // Preserve retired F13–F24 assignments when opening and saving older profiles.
     public List<AuxiliaryKeyBinding> AuxiliaryKeys { get; set; } = [];
     public List<LearnedBinding> LearnedBindings { get; set; } = [];
 
@@ -89,6 +102,7 @@ public sealed class MappingProfile
     {
         Id = Id, Name = Name, ApplicationPath = ApplicationPath, DeviceKey = DeviceKey, DeviceName = DeviceName, AutoSwitchApplications = AutoSwitchApplications,
         CircleAutoSwitch = CircleAutoSwitch, ManualCircleProfileId = ManualCircleProfileId, InheritCircleTrigger = InheritCircleTrigger,
+        DirectionalCircle = DirectionalCircle, CircleTemplateId = CircleTemplateId,
         RingSlots = RingSlots.Select(slot => slot.DeepClone()).ToList(),
         Bindings = Bindings.Select(binding => binding.DeepClone()).ToList(),
         AuxiliaryKeys = AuxiliaryKeys.Select(binding => binding.DeepClone()).ToList(),
@@ -101,15 +115,20 @@ public sealed class AppSettings
     public int SchemaVersion { get; set; } = 1;
     public Guid ActiveProfileId { get; set; }
     public List<MappingProfile> Profiles { get; set; } = [];
+    public List<SavedCircleTemplate> CircleTemplates { get; set; } = [];
     public bool AutoSwitchProfiles { get; set; } = true;
     public bool StartMinimized { get; set; }
     public List<LearnedControl> LearnedControls { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<CustomCircleAction>? MyActions { get; set; }
 
     public AppSettings DeepClone() => new()
     {
         SchemaVersion = SchemaVersion, ActiveProfileId = ActiveProfileId,
         AutoSwitchProfiles = AutoSwitchProfiles, StartMinimized = StartMinimized,
         LearnedControls = LearnedControls.Select(c => c.DeepClone()).ToList(),
+        MyActions = MyActions?.Select(action => action.DeepClone()).ToList(),
+        CircleTemplates = CircleTemplates.Select(template => template.DeepClone()).ToList(),
         Profiles = Profiles.Select(profile => profile.DeepClone()).ToList()
     };
 

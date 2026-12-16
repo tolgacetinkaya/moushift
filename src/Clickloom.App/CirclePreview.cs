@@ -8,32 +8,34 @@ namespace Clickloom.App;
 /// <summary>A non-executing view of the selected profile's real Circle, using native Fluent icons.</summary>
 public sealed class CirclePreview : Canvas
 {
-    public CirclePreview() { Width = Height = 236; IsHitTestVisible = false; }
+    public CirclePreview() { Width = 392; Height = 342; }
 
-    internal void SetSlots(IReadOnlyList<RingSlot> slots)
+    internal void SetSlots(IReadOnlyList<RingSlot> slots, CircleColors colors)
     {
         Children.Clear();
         for (int i = 0; i < Math.Min(slots.Count, 8); i++)
         {
+            var slot = slots[i];
             double angle = (-90 + i * 45) * Math.PI / 180;
-            var node = Node(CircleVisuals.Icon(slots[i]), i == 0, 46);
-            SetLeft(node, 118 + Math.Cos(angle) * 91 - 23);
-            SetTop(node, 118 + Math.Sin(angle) * 91 - 23);
-            node.ToolTip = slots[i].Name;
-            Children.Add(node);
+            double x = 196 + Math.Cos(angle) * 131, y = 155 + Math.Sin(angle) * 118;
+            var ink = CircleVisuals.GlyphInk(colors, CircleVisuals.Empty(slot));
+            var glyph = CircleVisuals.IconVisual(CircleVisuals.Icon(slot), 20, ink);
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.VerticalAlignment = VerticalAlignment.Center;
+            var button = new Border { CornerRadius = new(25), BorderThickness = new(1),
+                BorderBrush = ThemeManager.Brush("CircleGlassEdge"), Background = CircleVisuals.Glass(colors),
+                Child = glyph };
+            var node = CircleVisuals.WithOutline(slot, button, false, colors);
+            node.Width = node.Height = 48;
+            SetLeft(node, x - 24); SetTop(node, y - 24); Children.Add(node);
+            string label = CircleVisuals.Empty(slot) ? "Empty" : slot.Name;
+            var caption = new TextBlock { Text = label, Width = 110, TextAlignment = TextAlignment.Center,
+                FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = label };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            SetLeft(caption, x - 55); SetTop(caption, y + 26); Children.Add(caption);
         }
-        var center = Node("\uE80A", false, 50);
-        SetLeft(center, 93); SetTop(center, 93); Children.Add(center);
-    }
-
-    private static Border Node(string icon, bool selected, double size)
-    {
-        var glyph = new TextBlock { Text = icon, FontFamily = new("Segoe Fluent Icons"), FontSize = 20,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        glyph.SetResourceReference(TextBlock.ForegroundProperty, selected ? "Accent" : "Ink");
-        var border = new Border { Width = size, Height = size, CornerRadius = new(size / 2), BorderThickness = new(1), Child = glyph };
-        border.SetResourceReference(Border.BackgroundProperty, selected ? "RingSelection" : "PanelLight");
-        border.SetResourceReference(Border.BorderBrushProperty, selected ? "Accent" : "Line");
-        return border;
+        var center = new BrandMark { Width = 35, Height = 35 };
+        center.SetResourceReference(BrandMark.ForegroundProperty, "Accent");
+        SetLeft(center, 178.5); SetTop(center, 137.5); Children.Add(center);
     }
 }
